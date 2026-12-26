@@ -1,0 +1,10 @@
+* text=auto eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.zip binary
+*.nupkg binary
+*.aar binary
+*.png binary
+*.ico binary
+*.mp4 binary
+**/readers.g.dart linguist-generated=true

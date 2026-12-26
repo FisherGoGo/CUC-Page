@@ -1,0 +1,120 @@
+{
+  "schema": "cuc-courses/1",
+  "courses": [
+    {
+      "id": 401,
+      "name": "声音设计基础",
+      "course_code": "SD100",
+      "semester": {
+        "real_name": "2026 秋季学期"
+      },
+      "instructors": [
+        "林悦"
+      ],
+      "modules": [
+        {
+          "id": 5,
+          "name": "第一章 听觉与空间",
+          "sort": 1
+        }
+      ],
+      "resources": [
+        {
+          "id": 11,
+          "name": "听觉与空间.pdf",
+          "size": 1287460,
+          "type": "pdf",
+          "allow_download": true,
+          "module_id": 5,
+          "section": "第一章 听觉与空间",
+          "activity_id": 12,
+          "activity_title": "课堂讲义"
+        },
+        {
+          "id": 15,
+          "name": "声音分层分析.pptx",
+          "size": 4817261,
+          "type": "pptx",
+          "allow_download": false,
+          "module_id": 5,
+          "section": "第一章 听觉与空间",
+          "activity_id": 12,
+          "activity_title": "课堂讲义"
+        }
+      ],
+      "homeworks": [
+        {
+          "id": 90,
+          "title": "采集三种环境声",
+          "deadline": "2026-11-18T15:59:00Z",
+          "description": "各采集一段近景、中景和远景的声音，附上录音日志。",
+          "is_closed": true,
+          "submit_by_group": false,
+          "restricted": false,
+          "uploads": [
+            {
+              "id": 9,
+              "name": "录音日志.xlsx",
+              "size": 8192,
+              "allow_download": true
+            }
+          ]
+        },
+        {
+          "id": 91,
+          "title": "声音明信片",
+          "restricted": true,
+          "deadline": "2026-12-20T14:00:00Z",
+          "description": null,
+          "uploads": []
+        }
+      ],
+      "attendance": [
+        {
+          "rollcall_id": 10,
+          "title": "第四周课堂",
+          "rollcall_time": "2026-09-23T02:00:00Z",
+          "student_status": "on_call",
+          "rollcall_status": "finished"
+        },
+        {
+          "rollcall_id": 11,
+          "title": "第五周课堂",
+          "rollcall_time": "2026-09-30T02:00:00Z",
+          "student_status": "absent",
+          "rollcall_status": "finished"
+        }
+      ],
+      "grading": [
+        {
+          "name": "课堂作业",
+          "percentage": 30
+        },
+        {
+          "name": "期末作品",
+          "percentage": 70
+        }
+      ],
+      "warnings": []
+    },
+    {
+      "id": 402,
+      "name": "视觉叙事",
+      "course_code": "VA202",
+      "semester": {
+        "real_name": "2026 春季学期"
+      },
+      "instructors": [
+        "叶岚"
+      ],
+      "modules": [],
+      "resources": [],
+      "homeworks": [],
+      "attendance": null,
+      "grading": [],
+      "warnings": [
+        "attendance READ_FAILED"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,41 @@
+# Disposable local tooling output
+**/.qa/
+**/node_modules/
+**/.DS_Store
+**/Thumbs.db
+*.log
+
+# Local signing material and private exports
+*.p12
+*.jks
+*.keystore
+*.dpapi
+.env
+.env.*
+!.env.example
+**/private/
+*.pfx
+*.pem
+*.key
+*.har
+*.apk
+*.aab
+*.msix
+*.db
+*.sqlite*
+**/local.properties
+**/key.properties
+**/.vscode/
+**/.idea/
+
+# Local reference material kept out of the public distribution
+/archive/
+/docs/调研/
+/docs/design/v0.6/
+# Installer and account exports
+*.mobileprovision
+*.dmp
+**/campus-cache.data
+**/campus-session.data
+**/preview-v2.json
+**/adbkey*

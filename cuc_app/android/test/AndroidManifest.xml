@@ -1,0 +1,15 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="cn.cuchelper.sessioncheck">
+    <!-- The test APK deliberately has no permissions, including INTERNET. -->
+    <application
+        android:allowBackup="false"
+        android:label="CUC Session Test"
+        android:testOnly="true"
+        android:usesCleartextTraffic="false"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        <activity
+            android:name="cn.cuchelper.cuc_helper.ProbeActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
+            android:exported="true" />
+    </application>
+</manifest>
