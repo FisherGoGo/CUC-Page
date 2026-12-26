@@ -1,5 +1,5 @@
 // Build and run with these commands from the Flutter project in cmd.exe.
-// flutter build windows --debug --no-pub -t windows/test/bridge_smoke.dart
+// flutter build windows --debug --no-pub -t tool/windows/bridge_smoke.dart
 // set "CUC_BRIDGE_SMOKE=1"
 // set "CUC_BRIDGE_QR_CHECK=1"
 // build\windows\x64\runner\Debug\CUC-Page.exe

@@ -27,3 +27,4 @@ jobs:
           cache: true
       - run: flutter pub get --enforce-lockfile
       - run: ./tool/verify.ps1
+      - run: git diff --exit-code

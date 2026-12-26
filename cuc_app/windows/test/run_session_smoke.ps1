@@ -7,7 +7,7 @@ $previousSmoke = $env:CUC_SESSION_SMOKE
 $previousPhase = $env:CUC_SESSION_PHASE
 Push-Location -LiteralPath $root
 try {
-  flutter --no-version-check build windows --debug --no-pub -t windows/test/session_smoke.dart
+  flutter --no-version-check build windows --debug --no-pub -t tool/windows/session_smoke.dart
   if ($LASTEXITCODE) { throw 'Windows debug build failed.' }
 
   $env:CUC_SESSION_SMOKE = '1'

@@ -14,11 +14,11 @@ try {
   node --test --test-reporter=spec @suites
   if ($LASTEXITCODE) { throw 'Node tests failed.' }
 
-  $sources = @(Get-ChildItem -LiteralPath lib,test,tool,windows/test -Recurse -File -Filter '*.dart' |
+  $sources = @(Get-ChildItem -LiteralPath lib,test,tool -Recurse -File -Filter '*.dart' |
       Where-Object { $_.Name -notlike '*.g.dart' } | Resolve-Path -Relative)
   dart format --output=none --set-exit-if-changed @sources
   if ($LASTEXITCODE) { throw 'Dart files need formatting.' }
-  dart analyze --fatal-infos lib test tool windows/test
+  dart analyze --fatal-infos lib test tool
   if ($LASTEXITCODE) { throw 'Static analysis failed.' }
   flutter test --no-pub --reporter expanded
   if ($LASTEXITCODE) { throw 'Flutter tests failed.' }
