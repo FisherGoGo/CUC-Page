@@ -42,7 +42,7 @@ void main() {
     await t.dragFrom(blank, const Offset(50, 5), kind: PointerDeviceKind.mouse);
     await t.pumpAndSettle();
     expect(actions.last, 'move');
-    await t.tap(find.text('日程'));
+    await t.tap(find.text('课表'));
     await t.pumpAndSettle();
     await t.tap(find.byTooltip('下一周'));
     await t.pumpAndSettle();
@@ -71,13 +71,13 @@ void main() {
       );
       await t.tap(find.text('考试').first);
       await t.pumpAndSettle();
-      await t.tap(find.text('课表').first);
+      await t.tap(find.text('周课表').first);
       await t.pumpAndSettle();
       expect(t.takeException(), isNull);
     }
     await t.tap(find.text('学业').first);
     await t.pumpAndSettle();
-    await t.tap(find.text('本学期课程'));
+    await t.tap(find.text('我的课程'));
     await t.pumpAndSettle();
     expect(find.text('我的课程'), findsOneWidget);
     expect(actions, [

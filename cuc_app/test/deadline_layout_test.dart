@@ -36,7 +36,7 @@ void main() {
         ),
       );
       await t.pumpAndSettle();
-      await tap(t, '任务');
+      await tap(t, '作业');
       final title = find.text(longTaskTitle);
       final stamp = find.text('12/29 23:59');
       expect(stamp, findsOneWidget);

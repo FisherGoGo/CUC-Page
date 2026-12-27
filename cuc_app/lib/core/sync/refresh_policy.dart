@@ -5,11 +5,11 @@ import 'package:cuc_page/core/time/calendar.dart';
 /// bypass freshness checks. Compare absolute timestamps, never display labels.
 final class RefreshPolicy {
   static const rateLimitPause = Duration(minutes: 5);
-  final _limited = <CampusSite, DateTime>{};
-  void limit(CampusSite site, DateTime at) => _limited[site] = at;
+  final _limited = <CampusOrigin, DateTime>{};
+  void limit(CampusOrigin site, DateTime at) => _limited[site] = at;
   void clear() => _limited.clear();
 
-  bool _paused(CampusSite site, DateTime now) {
+  bool paused(CampusOrigin site, DateTime now) {
     final last = _limited[site];
     if (last == null) return false;
     final elapsed = now.difference(last);
@@ -42,7 +42,7 @@ final class RefreshPolicy {
     for (final part in CampusPart.values)
       if ((only == null || part.site == only) &&
           (!automatic ||
-              (!_paused(part.site, now) &&
+              (!paused(part.site, now) &&
                   (issues.containsKey(part) || due(part, updated[part], now)))))
         part,
   };

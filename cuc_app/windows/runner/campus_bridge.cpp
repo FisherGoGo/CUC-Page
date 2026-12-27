@@ -2,6 +2,7 @@
 
 #include <flutter/method_channel.h>
 #include <flutter/standard_method_codec.h>
+#include <shellapi.h>
 #include <wrl.h>
 
 #include <algorithm>
@@ -40,6 +41,12 @@ std::wstring Wide(const std::string& value) {
   if (size) MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value.data(),
                                 count, out.data(), size);
   return out;
+}
+
+bool IsActivityNumber(const std::string* value) {
+  return value && !value->empty() && value->size() <= 20 &&
+         value->front() != '0' &&
+         value->find_first_not_of("0123456789") == std::string::npos;
 }
 
 // Unlike the runner's command-line helper, sync responses can exceed 32 KiB.
@@ -172,7 +179,10 @@ class CampusBridge : public std::enable_shared_from_this<CampusBridge> {
     // This profile can never navigate to the network. The fixtures use only
     // fixed synthetic values. There is no inspection API for any real profile.
     if (store_.SyntheticSession()) {
-      if (method == "navigate" || method == "eval") return result->Error("blocked");
+      if (method == "navigate" || method == "eval" || method == "openActivity" ||
+          method == "openService") {
+        return result->Error("blocked");
+      }
       if (method == "seedFixture" || method == "removeFixture") {
         return result->Success(Value(InstallSessionFixture(
             view_.Get(), store_, method == "seedFixture")));
@@ -215,6 +225,40 @@ class CampusBridge : public std::enable_shared_from_this<CampusBridge> {
     if (method == "writeCache") {
       auto value = Arg<std::string>(call, "value");
       if (!value || !store_.Write(*value)) return result->Error("cache_failed");
+      return result->Success();
+    }
+    if (method == "openService") {
+      const auto service = Arg<std::string>(call, "service");
+      const auto entry = service ? campus::ServiceUrl(*service) : nullptr;
+      if (!entry) return result->Error("invalid_argument");
+      std::wstring target(entry);
+      if (const auto lab = Arg<std::string>(call, "labId")) {
+        if (*service != "labs" || lab->empty() || lab->size() > 20 ||
+            lab->find_first_not_of("0123456789") != std::string::npos) {
+          return result->Error("invalid_argument");
+        }
+        target = L"https://lemdsys.cuc.edu.cn/App/model/LabOpen/Lab_detail.html?SYSBH=" +
+                 Wide(*lab) + L"&opentype=1";
+      }
+      const auto opened = ShellExecuteW(owner_, L"open", target.c_str(),
+                                        nullptr, nullptr, SW_SHOWNORMAL);
+      if (reinterpret_cast<INT_PTR>(opened) <= 32) return result->Error("no_browser");
+      return result->Success();
+    }
+    if (method == "openActivity") {
+      // The OS receives a canonical LMS route, never an address from a file,
+      // a response, or the embedded browser's authenticated session.
+      const auto course = Arg<std::string>(call, "courseId");
+      const auto activity = Arg<std::string>(call, "activityId");
+      const auto lms = campus::BusinessSite("lms");
+      if (!lms || !IsActivityNumber(course) || !IsActivityNumber(activity)) {
+        return result->Error("invalid_argument");
+      }
+      const auto target = lms->Origin() + L"/course/" + Wide(*course) +
+                          L"/learning-activity#/" + Wide(*activity);
+      const auto opened = ShellExecuteW(owner_, L"open", target.c_str(),
+                                        nullptr, nullptr, SW_SHOWNORMAL);
+      if (reinterpret_cast<INT_PTR>(opened) <= 32) return result->Error("no_browser");
       return result->Success();
     }
     if (method == "navigate") {

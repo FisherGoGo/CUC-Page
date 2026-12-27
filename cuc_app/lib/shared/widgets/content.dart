@@ -163,13 +163,14 @@ Widget summaryTile(
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
             ),
-            const SizedBox(height: 5),
-            Text(
-              subtitle,
-              style: style(13, color: context.muted),
-              maxLines: 3,
-              overflow: TextOverflow.ellipsis,
-            ),
+            if (subtitle.isNotEmpty) const SizedBox(height: 5),
+            if (subtitle.isNotEmpty)
+              Text(
+                subtitle,
+                style: style(13, color: context.muted),
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+              ),
           ],
         ),
       ),

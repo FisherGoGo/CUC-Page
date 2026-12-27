@@ -35,7 +35,12 @@ class CampusHeader extends StatelessWidget {
     final week = sync.weekAt(showing);
     final when = date(showing);
     final title = switch (tab) {
-      CampusSection.today => context.wide ? dayName(showing) : '${when.month}月',
+      CampusSection.today => dayName(showing),
+      CampusSection.tasks => '作业与测验',
+      CampusSection.services =>
+        !context.wide && route is ServicesRoute
+            ? (route as ServicesRoute).controller.selected?.label ?? '校园服务'
+            : '校园服务',
       CampusSection.schedule when context.wide && calendar != null =>
         '${when.month}月',
       _ => tab.label,
@@ -47,6 +52,7 @@ class CampusHeader extends StatelessWidget {
       ]),
       CampusSection.schedule =>
         context.wide && calendar != null ? '${when.year}年' : '',
+      CampusSection.services => '',
       _ => context.wide ? term : '',
     };
     final framed = windowsDesktop && context.wide;

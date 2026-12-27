@@ -105,6 +105,17 @@ class ProbeActivity : Activity() {
 
     private fun saveAndDropNativeSessions() {
         check(call("clear") == null)
+        for (invalid in listOf("", "0", "03", "1/2", "1?x", "4".repeat(21))) {
+            val course = mapOf("courseId" to invalid, "activityId" to "2")
+            val activity = mapOf("courseId" to "1", "activityId" to invalid)
+            check(call("openActivity", course) == "ERR-invalid_argument")
+            check(call("openActivity", activity) == "ERR-invalid_argument")
+        }
+        for (invalid in listOf("", "1/2", "1?x", "4".repeat(21))) {
+            check(call("openService", mapOf("service" to "labs", "labId" to invalid)) == "ERR-invalid_argument")
+        }
+        check(call("openService", mapOf("service" to "card", "labId" to "12")) == "ERR-invalid_argument")
+        check(call("openService", mapOf("service" to "unknown")) == "ERR-invalid_argument")
         check(call("restoreSession") == "empty")
         bindInterception()
         prepare()

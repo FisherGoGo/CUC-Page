@@ -3,30 +3,39 @@ import 'package:cuc_page/features/academic/domain/audit_snapshot.dart';
 
 import 'package:flutter/foundation.dart';
 
+enum StudyTab { courses, bulletins, progress }
+
 final class StudyController extends ChangeNotifier {
-  StudyController({bool courses = false, String? courseId})
-    : _courses = courses || courseId != null,
+  StudyController({bool courses = true, String? courseId})
+    : _tab = courses || courseId != null ? StudyTab.courses : StudyTab.progress,
       _courseId = courseId;
-  bool _courses;
+  StudyTab _tab;
   String? _courseId;
-  bool get courses => _courses;
+  StudyTab get tab => _tab;
+  bool get courses => _tab == StudyTab.courses;
   String? get courseId => _courseId;
 
   GroupExplorer? _groups;
-  GroupExplorer groupsFor(AuditSnapshot snapshot) {
+  GroupExplorer groupsFor(
+    AuditSnapshot snapshot, {
+    bool initialIncomplete = false,
+  }) {
     final groups = _groups;
     if (groups != null && identical(groups.data, snapshot)) return groups;
-    return _groups = GroupExplorer(snapshot);
+    return _groups = GroupExplorer(snapshot)..incomplete = initialIncomplete;
   }
 
-  void setCourses(bool value) {
-    _courses = value;
+  void setCourses(bool value) =>
+      select(value ? StudyTab.courses : StudyTab.progress);
+
+  void select(StudyTab next) {
+    _tab = next;
     _courseId = null;
     notifyListeners();
   }
 
   void selectCourse(String? id) {
-    _courses = true;
+    _tab = StudyTab.courses;
     _courseId = id;
     notifyListeners();
   }

@@ -8,7 +8,7 @@ test('only current classes, including empty selections', async () => {
     ({ id: i + 1, name: String(i), semester: { id: i === 0 ? 1 : '2' } }))
   async function reader({ part, courseIds, includeResources }) {
     if (part === 'courses') return { courses, semesters: [{ id: 2, is_active: true }] }
-    assert.equal(includeResources, false)
+    assert.equal(includeResources, true)
     calls.push(courseIds)
     return { schema: 'cuc-courses/1', courses: courseIds.map(id => courses[id - 1]) }
   }

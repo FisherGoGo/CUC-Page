@@ -30,6 +30,9 @@ Json readerResult(Object? response) {
     'MULTIPLE_PLANS' || 'NO_PLAN' => SyncIssue.plan,
     'NO_ACTIVE_TERM' => SyncIssue.semester,
     'HTTP_429' => SyncIssue.rateLimited,
+    'PAGE_TIMEOUT' => SyncIssue.timeout,
+    'ROOM_DATE_MISMATCH' => SyncIssue.wrongDay,
+    'STALE_LIST' => SyncIssue.stale,
     'Failed' ||
     'The' ||
     'signal' ||

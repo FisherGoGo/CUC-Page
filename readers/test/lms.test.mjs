@@ -83,6 +83,32 @@ test('作业详情保留零值、权重与附件元数据，不暴露链接或�
   assert.deepEqual(calls, [todos, '/api/activities/21'])
 })
 
+test('分页不全的待办和测验列表不能用作唯一匹配依据', async t => {
+  const calls = setup(t, { ...list(hw), has_more: true }, { ...list(hw), total: 3 },
+    list(exam), { exams: [exam], next_page: 2 })
+  await assert.rejects(readLms(), /PARTIAL_RESULT/)
+  await assert.rejects(detail(hw), /PARTIAL_RESULT/)
+  await assert.rejects(detail(exam), /PARTIAL_RESULT/)
+  assert.deepEqual(calls, [todos, todos, todos, '/api/courses/13/exams'])
+})
+
+test('二次读取时新受限、隐藏、已删除的详情停止展示', async t => {
+  const changed = [{ is_locked: true }, { is_started: false }, { published: false },
+    { deleted: 1 }, { visible_end_at: '2020-03-01T10:00:00Z' }]
+  const calls = setup(t, ...changed.flatMap(state => [list(hw), { ...hw, ...state }]))
+  for (const ignored of changed) await assert.rejects(detail(hw), /TASK_LOCKED_OR_UNKNOWN/)
+  assert.deepEqual(calls, changed.flatMap(() => [todos, '/api/activities/21']))
+})
+
+test('详情的计分和提交字段只保留标量', async t => {
+  const nested = { url: 'private' }
+  setup(t, list(hw), { ...hw, data: { submit_times: nested, score_percentage: [nested] }, user_submit_count: nested })
+  const result = await detail(hw)
+  assert.doesNotMatch(JSON.stringify(result), /private/)
+  assert.equal(result.detail.submit_times, null)
+  assert.equal(result.detail.user_submit_count, null)
+})
+
 test('作业详情必须匹配最新待办', async t => {
   const conflicts = [{ id: 22 }, { course_id: 14 }, { type: 'exam' }, { title: '另一项' }]
   const calls = setup(t, ...conflicts.flatMap(bad => [list(hw), { ...hw, ...bad }]))

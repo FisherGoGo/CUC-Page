@@ -2,6 +2,7 @@
 param(
     [string]$Destination = 'preview',
     [Parameter(Mandatory)][string]$BuildDirectory,
+    [switch]$Local,
     [string]$Sdk = ($env:ANDROID_HOME ?? $env:ANDROID_SDK_ROOT ?? "$env:LOCALAPPDATA\Android\Sdk"),
     [string]$Studio = ($env:ANDROID_STUDIO_HOME ?? "$env:ProgramFiles\Android\Android Studio")
 )
@@ -27,9 +28,11 @@ try {
     } finally { $zip.Dispose() }
     & "$tools\zipalign.exe" -f -P 16 4 arm64-only.apk arm64-aligned.apk
     if ($LASTEXITCODE) { throw 'Alignment failed' }
-    & "$PSScriptRoot\sign-android.ps1" -Studio $Studio -Sdk $Sdk -Source 'arm64-aligned.apk' -Output 'arm64-signed.apk'
+    & "$PSScriptRoot\sign-android.ps1" -Action Sign -Studio $Studio -Sdk $Sdk -Local:$Local -Source 'arm64-aligned.apk' -Output 'arm64-signed.apk'
     & $java -jar $signer verify --verbose arm64-signed.apk
     if ($LASTEXITCODE) { throw 'Signature verification failed' }
+    & "$tools\zipalign.exe" -c -P 16 4 arm64-signed.apk
+    if ($LASTEXITCODE) { throw 'ARM64 alignment verification failed' }
     $info = & "$tools\aapt.exe" dump badging arm64-signed.apk
     $info | Select-String '^(package:|native-code:|application:)'
     $permissions = @($info -match '^uses-permission')

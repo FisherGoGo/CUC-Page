@@ -9,7 +9,7 @@ const lms = 'https://courses.cuc.edu.cn'
 const academic = 'https://bkjw.cuc.edu.cn'
 const ids = [31, 11, 42, 17, 15, 25]
 const catalog = { courses: ids.map(id => ({ id, name: '课' + id, semester: { id: 8 } })) }
-const book = { part: 'book', courseIds: ids, includeResources: false }
+const book = { part: 'book', courseIds: ids, includeResources: true }
 const term = { part: 'timetable', week: 'current', includeTerm: true }
 
 function transport(t, origin, reply) {

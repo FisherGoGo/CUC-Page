@@ -40,6 +40,18 @@ inline const Endpoint* BusinessSite(std::string_view id) {
 inline bool ReaderAllowed(std::wstring_view origin) {
   return origin == L"https://i.cuc.edu.cn" ||
          origin == L"https://bkjw.cuc.edu.cn" ||
-         origin == L"https://courses.cuc.edu.cn";
+         origin == L"https://courses.cuc.edu.cn" ||
+         origin == L"https://workflow.cuc.edu.cn" ||
+         origin == L"https://lemdsys.cuc.edu.cn" ||
+         origin == L"https://pcard.cuc.edu.cn";
+}
+
+inline const wchar_t* ServiceUrl(std::string_view id) {
+  if (id == "grades") return L"https://i.cuc.edu.cn/Newstudent-portal/index.html#/ServiceShow?isMobile=2&wid=1003049856814833664";
+  if (id == "rooms") return L"https://i.cuc.edu.cn/Newstudent-portal/index.html#/ServiceShow?isMobile=2&wid=1309622755603095552";
+  if (id == "labs") return L"https://i.cuc.edu.cn/Newstudent-portal/index.html#/ServiceShow?isMobile=2&wid=1085646749037793280";
+  if (id == "card") return L"https://i.cuc.edu.cn/Newstudent-portal/index.html#/ServiceShow?isMobile=2&wid=1154437655132225536";
+  if (id == "venues") return L"https://i.cuc.edu.cn/Newstudent-portal/index.html#/ServiceShow?isMobile=2&wid=1393246540490711040";
+  return nullptr;
 }
 }  // namespace campus

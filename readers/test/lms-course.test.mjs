@@ -206,6 +206,37 @@ test('锁定、未开始的活动不展示正文或附件，综合页复用同�
   noSecrets(result)
 })
 
+test('课程包复用活动请求，按北京时间判断开放窗口，忽略已删除条目', async t => {
+  t.mock.method(Date, 'now', () => Date.parse('2026-10-12T02:00:00Z'))
+  const hidden = { name: secret, title: secret, uploads: [{ ...upload, name: secret }] }
+  const calls = setup(t, { [activities]: rows([
+    { ...material, visible_start_at: '2026-10-12 10:00:00', visible_end_at: '2026-10-12T02:01:00Z' },
+    { ...material, id: 33, ...hidden, visible_start_at: '2026-10-12T10:01:00' },
+    { ...material, id: 34, ...hidden, visible_end_at: '2026-10-12T10:00:00+08:00' },
+    { ...material, id: 35, ...hidden, visible_end_at: 'unknown' },
+    { ...material, id: 36, ...hidden, deleted: 1 },
+    { ...hw, id: 37, ...hidden, deleted_at: '2026-10-12T09:00:00' },
+    { ...hw, uploads: [{ ...upload, deleted: '0' }, { ...upload, id: 22, name: secret, deleted: '1' }] },
+  ]) })
+  const { courses: [item] } = await readLms({ part: 'book', courseIds: [13], client: true, includeResources: true })
+  assert.deepEqual(calls().sort(), [myCourses, modules, activities, rollcalls(1), grading].sort())
+  assert.deepEqual(item.resources.map(f => f.activity_id), [31])
+  assert.deepEqual(item.homeworks.map(h => h.uploads), [[file]])
+  noSecrets(item)
+})
+
+test('资料编号和某一作业附件异常时仍保留两项作业及其他附件', async t => {
+  setup(t, { [activities]: rows([
+    { ...material, id: null }, hw, { ...hw, id: 33, uploads: [{ id: 0, name: secret }] }
+  ]) })
+  const result = await read('course')
+  assert.equal(result.resources, null)
+  assert.deepEqual(result.warnings, ['resources INVALID_ID', 'uploads INVALID_UPLOAD'])
+  assert.deepEqual(result.homeworks.map(h => h.uploads), [[file], null])
+  assert.ok(result.homeworks.every(h => h.description === '提交作品 [链接]'))
+  noSecrets(result)
+})
+
 test('考勤严格取当前页面身份，缺失或非法时不访问考勤路径', async t => {
   const calls = setup(t)
   for (const id of [undefined, 0, '../77', true, Number.MAX_SAFE_INTEGER + 1]) {
@@ -347,4 +378,93 @@ test('声明还有分页的目录或计分项不能当完整列表使用，登�
   catalog = base[myCourses]
   await assert.rejects(read('grading'), /PARTIAL_RESULT items/)
   await assert.rejects(readLms({ part: 'book', courseIds: [13] }), /CHECK_LOGIN/)
+})
+
+const active = { ...semester, is_active: true }
+const term = { [mySemesters]: { semesters: [active] } }
+const page = { page: 1, page_size: 10, pages: 1, total: 1 }
+const notice = { id: 1, title: '下周上机', course_id: 13, created_at: '2026-09-10T09:00:00Z',
+  content: '附件 https://example.invalid/' + secret, uploads: [upload], targets: [secret], created_by: secret }
+const notices = (scope = 'term', page = 1, extra = {}) => readLms({ part: 'bulletins', scope, page, ...extra })
+const filters = { start_date: '', end_date: '', keyword: '' }
+const noticePath = (platform = false, number = 1) =>
+  (platform ? '/api/org-bulletin/bulletins?bulletin_id=&' : '/api/course-bulletins?') +
+  'conditions=' + encodeURIComponent(JSON.stringify(platform
+    ? { ...filters, classification_ids: [], read_count: false }
+    : { ...filters, course_ids: [13] })) + '&page=' + number + '&page_size=10'
+
+test('课程公告按唯一当前学期限定课程，排除撤回、未开启、已过期的行和用户字段', async t => {
+  const rows = [notice, { ...notice, id: 2, deleted: 1 }, { ...notice, id: 3, start_time: '2099-12-01' },
+    { ...notice, id: 4, end_time: '2020-12-01' }, { ...notice, id: 5, published: false }]
+  const calls = setup(t, { ...term, [noticePath()]: { ...page, total: rows.length, bulletins: rows },
+    [myCourses]: { courses: [course, { ...course, id: 99, semester: { id: 2 } },
+      { ...course, id: 101, course_attributes: { published: false } }] } })
+  const data = await notices()
+  assert.deepEqual(calls(), [myCourses, mySemesters, noticePath()])
+  assert.equal(data.bulletins.length, 1)
+  assert.equal(data.bulletins[0].course_name, course.name)
+  assert.equal(data.bulletins[0].content, '附件 [链接]')
+  assert.deepEqual(data.bulletins[0].uploads, [file])
+  noSecrets(data)
+})
+
+test('平台公告仅读指定一页，不查询课程、不带已读与推送对象', async t => {
+  const calls = setup(t, { [noticePath(true, 2)]: { ...page, page: 2, total: 11, pages: 2, bulletins: [notice] } })
+  const data = await notices('platform', 2)
+  assert.deepEqual(calls(), [noticePath(true, 2)])
+  assert.equal(data.bulletins[0].course_id, null)
+  assert.equal(data.page, 2)
+  noSecrets(data)
+})
+
+test('拒绝任意课程范围；本学期无课程时不会把空数组作为所有学期查询', async t => {
+  let semesters = [active]
+  const calls = setup(t, { [myCourses]: { courses: [] }, [mySemesters]: () => ({ semesters }) })
+  for (const bad of [0, -1, 10001, '1', 1.5]) await assert.rejects(notices('platform', bad), /INVALID_BULLETIN/)
+  for (const extra of [{ userId: 7 }, { courseIds: [13] }, { url: 'https://example.invalid' }]) {
+    await assert.rejects(notices('term', 1, extra))
+  }
+  await assert.rejects(notices('any'), /INVALID_BULLETIN/)
+  assert.deepEqual(calls(), [])
+  assert.deepEqual((await notices()).bulletins, [])
+  semesters = [active, active]
+  await assert.rejects(notices(), /NO_ACTIVE_TERM/)
+  assert.deepEqual(calls(), [myCourses, mySemesters, myCourses, mySemesters])
+})
+
+test('公告拒绝异课、重号、错页、残缺返回和过频响应', async t => {
+  let response
+  setup(t, { ...term, [noticePath()]: () => response })
+  for (const overrides of [{ total: 2 }, { page: 2 }, { pages: 0 }, { page_size: 12 },
+    { bulletins: [{ ...notice, course_id: 14 }] }, { bulletins: [{ ...notice, title: ' ' }] },
+    { total: 2, bulletins: [notice, notice] }]) {
+    response = { ...page, bulletins: [notice], ...overrides }
+    await assert.rejects(notices())
+  }
+  response = new Response('', { status: 429 })
+  await assert.rejects(notices(), /HTTP_429/)
+})
+
+test('学习分析只取当前课本人完成数，允许已看公告多于要求数，不带全班比较', async t => {
+  const stats = { study_completeness: 81.5, student_count: secret, course_avg: secret, student_stats: {
+    complete_homework_count: 2, should_submitted_homework_count: 3,
+    complete_bulletin_count: 1, should_viewed_bulletin_count: 0, exam_submission: secret } }
+  const path = '/api/stat/students/77/courses/13'
+  const calls = setup(t, { ...term, [path]: stats })
+  const result = await read('learning')
+  assert.deepEqual(calls(), [myCourses, mySemesters, path])
+  assert.deepEqual(result, { course_id: 13, percent: 81.5, activities: [
+    { type: 'homework', completed: 2, total: 3 }, { type: 'bulletin', completed: 1, total: 0 }
+  ] })
+  noSecrets(result)
+  stats.student_id = 78
+  await assert.rejects(read('learning'), /STUDENT_MISMATCH/)
+  delete stats.student_id
+  stats.study_completeness = 101
+  await assert.rejects(read('learning'), /INVALID_LEARNING_PROGRESS/)
+  stats.study_completeness = 50
+  stats.student_stats.complete_homework_count = -1
+  await assert.rejects(read('learning'), /INVALID_LEARNING_COUNT/)
+  globalThis.globalData = {}
+  await assert.rejects(read('learning'), /NO_CURRENT_USER/)
 })

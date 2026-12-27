@@ -10,7 +10,14 @@ internal enum class CampusEndpoint(val siteId: String?, val host: String, val pa
     val url: String get() = "$origin$path"
 
     companion object {
-        val readers = setOf("https://i.cuc.edu.cn", "https://bkjw.cuc.edu.cn", "https://courses.cuc.edu.cn")
+        val readers = setOf("https://i.cuc.edu.cn", "https://bkjw.cuc.edu.cn", "https://courses.cuc.edu.cn", "https://workflow.cuc.edu.cn", "https://lemdsys.cuc.edu.cn", "https://pcard.cuc.edu.cn")
+        val services = mapOf(
+            "grades" to "https://i.cuc.edu.cn/Newstudent-portal/index.html#/ServiceShow?isMobile=2&wid=1003049856814833664",
+            "rooms" to "https://i.cuc.edu.cn/Newstudent-portal/index.html#/ServiceShow?isMobile=2&wid=1309622755603095552",
+            "labs" to "https://i.cuc.edu.cn/Newstudent-portal/index.html#/ServiceShow?isMobile=2&wid=1085646749037793280",
+            "card" to "https://i.cuc.edu.cn/Newstudent-portal/index.html#/ServiceShow?isMobile=2&wid=1154437655132225536",
+            "venues" to "https://i.cuc.edu.cn/Newstudent-portal/index.html#/ServiceShow?isMobile=2&wid=1393246540490711040",
+        )
         fun business(id: String): CampusEndpoint? = values().firstOrNull { it.siteId == id }
     }
 }

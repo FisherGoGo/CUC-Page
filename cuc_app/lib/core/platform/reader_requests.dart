@@ -68,4 +68,39 @@ final class ReaderRequest {
 
   static String confirmation(String module) =>
       '$studentContext(${jsonEncode(module)})';
+
+  static String service(Map<String, Object> args) =>
+      '$serviceReader(${jsonEncode(args)})';
+
+  static String bulletins({required bool platform, required int page}) {
+    final params = jsonEncode({
+      'client': true,
+      'part': 'bulletins',
+      'scope': platform ? 'platform' : 'term',
+      'page': page,
+    });
+    return '$lmsReader($params)';
+  }
+
+  static String learning(String courseId) {
+    final params = jsonEncode({
+      'client': true,
+      'part': 'learning',
+      'courseId': courseId,
+    });
+    return '$lmsReader($params)';
+  }
+
+  static String taskDetail(String courseId, String id, {required bool quiz}) {
+    final params = jsonEncode({
+      'client': true,
+      'part': 'detail',
+      'task': {
+        'course_id': courseId,
+        'id': id,
+        'type': quiz ? 'exam' : 'homework',
+      },
+    });
+    return '$lmsReader($params)';
+  }
 }

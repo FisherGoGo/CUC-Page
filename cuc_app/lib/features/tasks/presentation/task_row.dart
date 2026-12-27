@@ -15,11 +15,12 @@ class TaskRow extends StatelessWidget {
     required this.onOpen,
     this.compact = false,
     this.selected = false,
+    this.showPending = false,
   });
   final CampusData sync;
   final Assignment item;
   final ValueChanged<Assignment> onOpen;
-  final bool compact, selected;
+  final bool compact, selected, showPending;
   @override
   Widget build(BuildContext context) {
     final w = item;
@@ -27,12 +28,18 @@ class TaskRow extends StatelessWidget {
     final delta = (w.day ?? sync.today) - sync.today;
     final stamp = w.listDeadline(sync.today, grouped: !compact);
     final dense = context.pageWidth < 370;
-    final badge = done
+    final badge = w.closed == true && compact
+        ? '已关闭'
+        : done
         ? '已处理'
         : w.locked
         ? '受限'
         : w.expired(sync.now) && w.closed != true
         ? '已截止'
+        : compact && sync.tasks != null && !w.pending
+        ? '未列入待办'
+        : showPending && w.pending
+        ? '待办 · ${w.kind}'
         : w.kind;
     return Tap(
       onTap: () => onOpen(w),
@@ -41,13 +48,17 @@ class TaskRow extends StatelessWidget {
       radius: 8,
       padding: EdgeInsets.only(
         top: context.wide
-            ? (compact ? 19 : 14)
-            : context.pageWidth < 400
+            ? 14
+            : compact
+            ? 6
+            : dense
             ? 8
             : 10,
         bottom: context.wide
-            ? (compact ? 19 : 14)
-            : context.pageWidth < 400
+            ? 14
+            : compact
+            ? 6
+            : dense
             ? 8
             : 10,
         right: context.wide ? 10 : 1,
@@ -81,27 +92,40 @@ class TaskRow extends StatelessWidget {
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                 ),
-                if (w.course.isNotEmpty) ...[
+                if (w.course.isNotEmpty || w.files.isNotEmpty) ...[
                   const SizedBox(height: 3),
-                  Text(
-                    compact
-                        ? shortTitle(w.course)
-                        : !context.wide
-                        ? splitTitle(w.course).$2
-                        : w.course,
-                    semanticsLabel: w.course,
-                    style: style(
-                      context.wide
-                          ? compact
-                                ? 15
-                                : 16
-                          : dense
-                          ? 12
-                          : 13,
-                      color: context.muted,
-                    ),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
+                  Row(
+                    children: [
+                      if (w.files.isNotEmpty) ...[
+                        Icon(
+                          Icons.attach_file_rounded,
+                          semanticLabel: '${w.files.length} 个附件',
+                          size: context.wide ? 16 : 14,
+                          color: context.muted,
+                        ),
+                        const SizedBox(width: 3),
+                      ],
+                      Flexible(
+                        child: Text(
+                          compact
+                              ? shortTitle(w.course)
+                              : splitTitle(w.course).$2,
+                          semanticsLabel: w.course,
+                          style: style(
+                            context.wide
+                                ? compact
+                                      ? 15
+                                      : 16
+                                : dense
+                                ? 12
+                                : 13,
+                            color: context.muted,
+                          ),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ],
@@ -131,7 +155,12 @@ class TaskRow extends StatelessWidget {
                         : dense
                         ? 12
                         : 14,
-                    color: !done && delta == 0
+                    color:
+                        !done &&
+                            delta == 0 &&
+                            w.closed != true &&
+                            !w.expired(sync.now) &&
+                            (sync.tasks == null || w.pending)
                         ? context.c.primary
                         : context.muted,
                     weight: semi,

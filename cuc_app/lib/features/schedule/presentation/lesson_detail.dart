@@ -1,6 +1,7 @@
 import 'package:cuc_page/core/format.dart';
 import 'package:cuc_page/features/courses/domain/course_book.dart';
 import 'package:cuc_page/features/courses/domain/course_match.dart';
+import 'package:cuc_page/features/courses/presentation/course_files.dart';
 import 'package:cuc_page/features/courses/presentation/course_name.dart';
 import 'package:cuc_page/features/schedule/domain/account_week.dart';
 import 'package:cuc_page/features/schedule/domain/lesson_label.dart';
@@ -14,6 +15,12 @@ import 'package:material_ui/material_ui.dart';
 
 String lessonChange(CampusData sync, AccountLesson l) =>
     sync.alerts[l.eventKey]?.split('\n').last ?? l.change;
+String changeLabel(CampusData sync, AccountLesson lesson) {
+  final change = lessonChange(sync, lesson);
+  if (change.isEmpty) return '';
+  return change.contains('教室') ? '教室变更' : '排课变动';
+}
+
 Color lessonColor(BuildContext context, CampusData sync, AccountLesson lesson) {
   final index = sync.catalog.indexOf(
     lesson.resolve(sync.book) ?? const LmsCourse(id: '', name: ''),
@@ -88,7 +95,14 @@ class LessonDetail extends StatelessWidget {
     final linked = course == null
         ? <Assignment>[]
         : sync.work
-              .where((w) => w.courseId == course.id && w.open(sync.now))
+              .where(
+                (w) =>
+                    w.courseId == course.id &&
+                    w.open(sync.now) &&
+                    !w.expired(sync.now) &&
+                    (sync.tasks == null || w.pending) &&
+                    !sync.handled.contains(w.key),
+              )
               .toList();
     final change = lessonChange(sync, lesson);
     void leave() {
@@ -102,9 +116,13 @@ class LessonDetail extends StatelessWidget {
         const SizedBox(height: 18),
         Fact(Icons.calendar_today_outlined, fullDay(lesson.day)),
         Fact(Icons.schedule_rounded, lesson.hours),
-        Fact(Icons.place_outlined, lesson.room),
+        Fact(
+          Icons.place_outlined,
+          lesson.room,
+          color: change.isEmpty ? null : context.c.primary,
+        ),
         if (change.isNotEmpty)
-          Fact(Icons.swap_horiz_rounded, change, color: context.c.primary),
+          Fact(Icons.swap_horiz_rounded, change, color: context.muted),
         if (lesson.teacher.isNotEmpty)
           Fact(Icons.person_outline_rounded, lesson.teacher),
         Fact(
@@ -117,17 +135,33 @@ class LessonDetail extends StatelessWidget {
           actionLink(context, '查看日程变动', () => showChanges(context, sync)),
         if (course != null) ...[
           gap,
-          actionLink(context, '查看课程', () {
-            leave();
-            onCourse(course.id);
-          }, size: 17),
+          Wrap(
+            spacing: 18,
+            children: [
+              actionLink(context, '查看课程', () {
+                leave();
+                onCourse(course.id);
+              }, size: 17),
+              if (course.resources?.isNotEmpty == true)
+                actionLink(
+                  context,
+                  '课程资料',
+                  () => showCourseFiles(context, sync, course),
+                  size: 17,
+                ),
+            ],
+          ),
           const Divider(height: 36),
-          sectionHeading('相关任务', size: 19),
-          if (linked.isEmpty) emptyNote(context, '暂无关联的未关闭任务'),
+          sectionHeading(sync.tasks == null ? '相关任务' : '本课待办', size: 19),
+          if (linked.isEmpty)
+            emptyNote(context, sync.tasks == null ? '畅课待办尚未同步' : '暂无未处理的待办'),
           for (final w in linked.take(4))
             summaryTile(
               context,
-              Icon(Icons.check_box_outlined, color: context.muted),
+              Icon(
+                w.quiz ? Icons.quiz_outlined : Icons.assignment_outlined,
+                color: context.muted,
+              ),
               w.title,
               w.deadline(sync.today),
               () {

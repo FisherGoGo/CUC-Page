@@ -12,7 +12,17 @@ const sso = { slot: 0, id: 'sso', host: 'sso.cuc.edu.cn', landing: '/authserver/
 // Existing portal permission is read-only. It has no native session slot.
 const portal = 'https://i.cuc.edu.cn'
 
-export function siteFiles(entries = sites) {
+// Public directory IDs (not student IDs). Services never acquire session slots.
+export const services = [
+  { id: 'grades', label: '成绩查询', wid: '1003049856814833664' },
+  { id: 'rooms', label: '空闲教室', wid: '1309622755603095552', host: 'workflow.cuc.edu.cn' },
+  { id: 'labs', label: '实验室开放预约', wid: '1085646749037793280', host: 'lemdsys.cuc.edu.cn' },
+  { id: 'card', label: '校园卡', wid: '1154437655132225536', host: 'pcard.cuc.edu.cn' },
+  { id: 'venues', label: '公共实践场馆预约', wid: '1393246540490711040' },
+]
+const serviceUrl = wid => portal + '/Newstudent-portal/index.html#/ServiceShow?isMobile=2&wid=' + wid
+
+export function siteFiles(entries = sites, directory = services) {
   const ids = new Set(['sso', 'restore', 'verifyfixture'])
   const hosts = new Set([sso.host])
   const safePath = path => /^\/[a-zA-Z0-9_.*=?&/-]+$/.test(path) && !path.includes('//') && !path.includes('..')
@@ -28,22 +38,53 @@ export function siteFiles(entries = sites) {
     hosts.add(site.host)
   }
   if (entries.length === 0) throw new Error('Missing primary campus site')
+  // A directory-only entry cannot expand the reader allowlist. Reject invalid
+  // hosts, ambiguous IDs and malformed public links before emitting any code.
+  const wids = new Set()
+  for (const {id, label, wid, host} of directory) {
+    if (typeof id !== 'string' || !/^[a-z][a-zA-Z0-9]*$/.test(id) || ids.has(id.toLowerCase()) ||
+        typeof label !== 'string' || !/^[\p{L}0-9 ]+$/u.test(label) ||
+        typeof wid !== 'string' || !/^[1-9]\d{0,19}$/.test(wid) || wids.has(wid) ||
+        host !== undefined && (typeof host !== 'string' || host === sso.host ||
+          !/^[a-z0-9]+(?:[.-][a-z0-9]+)*\.cuc\.edu\.cn$/.test(host))) {
+      throw new Error('Invalid campus service')
+    }
+    ids.add(id.toLowerCase())
+    wids.add(wid)
+  }
   const endpoints = [sso, ...entries]
-  const origins = [...new Set([portal, ...entries.map(s => 'https://' + s.host)])]
+  const origins = [...new Set([portal, ...entries.map(s => 'https://' + s.host),
+    ...directory.filter(s => s.host).map(s => 'https://' + s.host)])]
   const definitions = entries.map(s => `  ${s.id}(
     '${s.label}',
     'https://${s.host}',
     '${s.landing}',
     '${s.login ?? s.landing}',
   )`)
-  const dart = header + `enum CampusSite {
+  const dart = header + `sealed class CampusOrigin {
+  String get origin;
+}
+
+enum CampusSite implements CampusOrigin {
 ${definitions.join(',\n')};
 
   const CampusSite(this.label, this.origin, this.landing, this.path);
-  final String label, origin, landing, path;
+  final String label, landing, path;
+  @override
+  final String origin;
   String get url => origin + path;
   String get landingUrl => origin + landing;
   static const primary = CampusSite.${entries[0].id};
+}
+
+enum SchoolService implements CampusOrigin {
+${directory.map(({id, label, wid, host}) => `  ${id}('${label}', '${serviceUrl(wid)}', '${host ? 'https://' + host : ''}')`).join(',\n')};
+
+  const SchoolService(this.label, this.portalUrl, this.origin);
+  final String label, portalUrl;
+  bool get linkOnly => origin.isEmpty;
+  @override
+  final String origin;
 }
 `
   const kotlin = header + `package cn.cuchelper.cuc_helper
@@ -56,6 +97,9 @@ ${endpoints.map(s => `    ${s.id.toUpperCase()}(${s === sso ? 'null' : JSON.stri
 
     companion object {
         val readers = setOf(${origins.map(o => JSON.stringify(o)).join(', ')})
+        val services = mapOf(
+${directory.map(({id, wid}) => `            "${id}" to "${serviceUrl(wid)}",`).join('\n')}
+        )
         fun business(id: String): CampusEndpoint? = values().firstOrNull { it.siteId == id }
     }
 }
@@ -97,6 +141,11 @@ inline const Endpoint* BusinessSite(std::string_view id) {
 
 inline bool ReaderAllowed(std::wstring_view origin) {
   return ${origins.map(o => `origin == L"${o}"`).join(' ||\n         ')};
+}
+
+inline const wchar_t* ServiceUrl(std::string_view id) {
+${directory.map(({id, wid}) => `  if (id == "${id}") return L"${serviceUrl(wid)}";`).join('\n')}
+  return nullptr;
 }
 }  // namespace campus
 `

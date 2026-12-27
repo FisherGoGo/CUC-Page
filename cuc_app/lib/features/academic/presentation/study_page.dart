@@ -1,7 +1,9 @@
 import 'package:cuc_page/features/academic/application/study_controller.dart';
 import 'package:cuc_page/features/academic/presentation/academic_progress.dart';
+import 'package:cuc_page/features/courses/presentation/bulletins_view.dart';
 import 'package:cuc_page/features/courses/presentation/courses_view.dart';
 import 'package:cuc_page/shared/campus_data.dart';
+import 'package:cuc_page/shared/theme/visual.dart';
 import 'package:cuc_page/shared/widgets/content.dart';
 import 'package:cuc_page/shared/widgets/layout.dart';
 import 'package:material_ui/material_ui.dart';
@@ -11,13 +13,12 @@ class StudyPage extends StatelessWidget {
     super.key,
     required this.sync,
     required this.controller,
-    required this.onSearch,
     required this.onTasks,
     required this.onAccount,
   });
   final CampusData sync;
   final StudyController controller;
-  final VoidCallback onSearch, onAccount;
+  final VoidCallback onAccount;
   final ValueChanged<String> onTasks;
   @override
   Widget build(BuildContext context) {
@@ -32,30 +33,42 @@ class StudyPage extends StatelessWidget {
               fit: BoxFit.scaleDown,
               child: lineTabs(
                 context,
-                const ['学业进度', '本学期课程'],
-                controller.courses ? 1 : 0,
-                (v) => controller.setCourses(v == 1),
+                const ['我的课程', '公告', '学分进度'],
+                controller.tab.index,
+                (v) {
+                  final next = StudyTab.values[v];
+                  if (next != StudyTab.bulletins) {
+                    context.preferences.setStudyProgress(
+                      next == StudyTab.progress,
+                    );
+                  }
+                  controller.select(next);
+                },
               ),
             ),
           ),
           const Divider(),
           Expanded(
-            child: controller.courses
+            child: controller.tab == StudyTab.bulletins
+                ? BulletinsView(sync)
+                : controller.courses
                 ? CoursesView(
                     sync: sync,
                     courseId: controller.courseId,
                     onSelect: controller.selectCourse,
-                    onSearch: onSearch,
                     onTasks: onTasks,
                     onAccount: onAccount,
                   )
                 : sync.audit == null
                 ? EmptyPane(
-                    sync.busy ? '正在同步学业' : '学业尚未同步',
+                    sync.busy ? '正在同步学分进度' : '学分进度尚未同步',
                     onDetails: onAccount,
                   )
                 : AcademicProgress(
-                    groups: controller.groupsFor(sync.audit!),
+                    groups: controller.groupsFor(
+                      sync.audit!,
+                      initialIncomplete: context.preferences.incompleteOnly,
+                    ),
                     sync: sync,
                     key: ObjectKey(sync.audit),
                   ),

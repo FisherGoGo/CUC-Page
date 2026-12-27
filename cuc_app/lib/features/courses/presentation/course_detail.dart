@@ -2,7 +2,9 @@ import 'package:cuc_page/core/format.dart';
 import 'package:cuc_page/core/time/calendar.dart' hide origin;
 import 'package:cuc_page/features/courses/domain/course_book.dart';
 import 'package:cuc_page/features/courses/domain/course_match.dart';
+import 'package:cuc_page/features/courses/presentation/course_files.dart';
 import 'package:cuc_page/features/courses/presentation/course_name.dart';
+import 'package:cuc_page/features/courses/presentation/learning_panel.dart';
 import 'package:cuc_page/features/schedule/domain/lesson_label.dart';
 import 'package:cuc_page/shared/campus_data.dart';
 import 'package:cuc_page/shared/theme/visual.dart';
@@ -32,15 +34,18 @@ class CourseDetail extends StatelessWidget {
         .expand((w) => w.items)
         .where((l) => l.resolve(sync.book) == c)
         .toList();
-    final next =
-        all
-            .where(
-              (l) =>
-                  l.day > sync.today ||
-                  l.day == sync.today && l.end > sync.minute,
-            )
-            .firstOrNull ??
-        all.lastOrNull;
+    final next = all
+        .where(
+          (l) =>
+              l.day > sync.today || l.day == sync.today && l.end > sync.minute,
+        )
+        .firstOrNull;
+    final session = next ?? all.lastOrNull;
+    final label = next == null
+        ? '最近一次'
+        : next.day == sync.today && next.start <= sync.minute
+        ? '正在上课'
+        : '下次课';
     final attendance = c.attendance?.toList()
       ?..sort(
         (a, b) =>
@@ -53,8 +58,8 @@ class CourseDetail extends StatelessWidget {
     }
     final detail = actionLink(
       context,
-      '课程详情',
-      () => showDetails(context, '课程详情', c.name, [
+      '课程信息',
+      () => showDetails(context, '课程信息', c.name, [
         if (c.teacher.isNotEmpty) Fact(Icons.person_outline, c.teacher),
         if (c.code.isNotEmpty) Fact(Icons.tag, '课程编号  ${c.code}'),
         if (c.term.isNotEmpty) Fact(Icons.calendar_month_outlined, c.term),
@@ -141,18 +146,18 @@ class CourseDetail extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 12),
-        if (next != null)
+        if (session != null)
           Wrap(
-            direction: context.wide ? Axis.horizontal : Axis.vertical,
+            direction: Axis.horizontal,
             spacing: context.wide ? 32 : 8,
             runSpacing: 4,
             children: [
               for (final info in [
                 (
                   Icons.schedule_rounded,
-                  '周${weekName(next.day)}  ${next.hours}',
+                  '$label  ${dayLabel(session.day, sync.today)}  周${weekName(session.day)}  ${session.hours}',
                 ),
-                (Icons.place_outlined, next.room),
+                (Icons.place_outlined, session.room),
               ])
                 Row(
                   mainAxisSize: MainAxisSize.min,
@@ -174,12 +179,52 @@ class CourseDetail extends StatelessWidget {
         const SizedBox(height: 8),
         actionLink(
           context,
-          '查看本课任务',
+          '本课作业与测验',
           () => onTasks(c.id),
-          icon: Icons.check_box_outlined,
+          icon: Icons.assignment_outlined,
           size: context.wide ? 19 : 17,
         ),
-        Divider(height: context.wide ? 38 : 19),
+        if (c.resources == null)
+          Text('资料目录尚未同步，请刷新「本学期课程」。', style: style(13, color: context.muted))
+        else if (c.resources!.isNotEmpty)
+          Tap(
+            onTap: () => showCourseFiles(context, sync, c),
+            padding: const EdgeInsets.symmetric(vertical: 10),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.folder_outlined,
+                  size: context.wide ? 24 : 22,
+                  color: context.c.primary,
+                ),
+                gap,
+                Expanded(
+                  child: Text(
+                    '课程资料',
+                    style: style(
+                      context.wide ? 19 : 17,
+                      weight: semi,
+                      color: context.c.primary,
+                    ),
+                  ),
+                ),
+                small('${c.resources!.length} 份', context, size: 14),
+                Icon(
+                  Icons.chevron_right_rounded,
+                  size: 20,
+                  color: context.muted,
+                ),
+              ],
+            ),
+          ),
+        actionLink(
+          context,
+          '学习进度',
+          () => showLearning(context, sync, c),
+          icon: Icons.insights_outlined,
+          size: context.wide ? 19 : 17,
+        ),
+        Divider(height: context.wide ? 28 : 19),
         sectionHeading(
           '考勤',
           size: context.wide ? 26 : 20,
@@ -223,11 +268,11 @@ class CourseDetail extends StatelessWidget {
           for (final r in attendance.take(2)) attendanceRow(r),
         ],
         Divider(height: context.wide ? 36 : 19),
-        sectionHeading('成绩构成', size: context.wide ? 26 : 20),
+        sectionHeading('计分组成', size: context.wide ? 26 : 20),
         gap,
         if (c.gradingCachedAt case final at?) cachedNote(at),
         if (grades == null || grades.isEmpty)
-          emptyNote(context, grades == null ? '成绩构成暂不可用' : '暂无计分组成')
+          emptyNote(context, grades == null ? '计分组成暂不可用' : '暂无计分组成')
         else
           for (final g in grades) ...[
             Padding(

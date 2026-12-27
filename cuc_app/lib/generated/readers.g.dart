@@ -395,9 +395,9 @@ const lmsReader = r'''(async function readLms(options = {}) {
   const origin = 'https://courses.cuc.edu.cn'
   if (globalThis.location?.origin !== origin) throw new Error('WRONG_ORIGIN 请先打开畅课')
   const { part = 'tasks', task: target } = options
-  const validId = id => typeof id === 'string' ? /^[1-9]\d*$/.test(id) : Number.isSafeInteger(id) && id > 0
+  const validId = id => typeof id === 'string' ? /^[1-9]\d{0,19}$/.test(id) : Number.isSafeInteger(id) && id > 0
   const sections = ['resources', 'homeworks', 'attendance', 'grading']
-  if (!['status', 'tasks', 'detail', 'courses', 'course', 'book', ...sections].includes(part)) throw new Error('UNKNOWN_PART')
+  if (!['status', 'tasks', 'detail', 'courses', 'course', 'book', 'bulletins', 'learning', ...sections].includes(part)) throw new Error('UNKNOWN_PART')
   if (part === 'detail' && (!validId(target?.id) || !validId(target?.course_id) ||
       !['homework', 'exam'].includes(target?.type))) throw new Error('INVALID_TASK')
 
@@ -428,12 +428,33 @@ const lmsReader = r'''(async function readLms(options = {}) {
     if (!Array.isArray(value)) throw new Error('EXPECTED_ARRAY ' + label)
     return value
   }
-  const pick = (row, fields) => Object.fromEntries(fields.split(' ').map(key => [key, row[key] ?? null]))
   const sameId = (a, b) => validId(a) && String(a) === String(b)
   const scalar = (row, keys) => Object.fromEntries(keys.split(' ').map(k => {
     const v = row?.[k]
     return [k, ['boolean', 'string', 'number'].includes(typeof v) ? v : null]
   }))
+  const retained = item => item?.deleted_at == null &&
+    (item?.deleted == null || [false, 0, '0'].includes(item.deleted))
+  const files = a => list(a.uploads ?? [], 'uploads')
+    .filter(retained)
+    .map(f => {
+      if (!validId(f?.id) || typeof f.name !== 'string' || !f.name.trim()) throw new Error('INVALID_UPLOAD')
+      return { ...scalar(f, 'id name size type'), allow_download: typeof f.allow_download === 'boolean' ? f.allow_download : null }
+    })
+  // The LMS may return Beijing civil times with no explicit zone.
+  const schoolTime = value => {
+    if (typeof value !== 'string') return NaN
+    const iso = value.trim().replace(' ', 'T')
+    if (/^\d{4}-\d\d-\d\d$/.test(iso)) return Date.parse(iso + 'T00:00:00+08:00')
+    if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(iso)) return NaN
+    return Date.parse(/(?:Z|[+-]\d\d:?\d\d)$/i.test(iso) ? iso : iso + '+08:00')
+  }
+  const visible = a => retained(a) && (a.published == null || a.published === true) &&
+    (a.is_locked == null || a.is_locked === false) &&
+    (a.visible_start_at == null || schoolTime(a.visible_start_at) <= Date.now()) &&
+    (a.visible_end_at == null || schoolTime(a.visible_end_at) > Date.now()) &&
+    (a.is_started === true || (a.is_started == null &&
+      (a.start_time == null || schoolTime(a.start_time) <= Date.now())))
   const unique = (rows, key, label) => {
     const ids = new Set()
     for (const r of rows) {
@@ -460,7 +481,14 @@ const lmsReader = r'''(async function readLms(options = {}) {
     for (const key of ['userId', 'studentId', 'user_id', 'student_id', 'uid', 'url']) {
       if (Object.hasOwn(options, key)) throw new Error('UNSUPPORTED_PARAMETER')
     }
-    const requested = part === 'book' ? options.courseIds : part === 'courses' ? [] : [options.courseId]
+    if (part === 'bulletins') {
+      if (!['term', 'platform'].includes(options.scope) || !Number.isSafeInteger(options.page) ||
+          options.page < 1 || options.page > 10000 || 'courseIds' in options || 'courseId' in options) {
+        throw new Error('INVALID_BULLETIN_QUERY')
+      }
+      if (options.scope === 'platform') return readBulletins(null)
+    }
+    const requested = part === 'book' ? options.courseIds : ['courses', 'bulletins'].includes(part) ? [] : [options.courseId]
     if (!Array.isArray(requested) || requested.length > 12 || !requested.every(validId) ||
         new Set(requested.map(String)).size !== requested.length) throw new Error('INVALID_COURSE_ID')
     const raw = records(await get('/api/my-courses'), 'courses')
@@ -479,6 +507,15 @@ const lmsReader = r'''(async function readLms(options = {}) {
     if (part === 'courses') {
       const terms = records(await get('/api/my-semesters'), 'semesters')
       return { courses, semesters: terms.map(t => scalar(t, 'id name real_name academic_year_id is_active sort')) }
+    }
+    if (part === 'bulletins' || part === 'learning') {
+      const active = records(await get('/api/my-semesters'), 'semesters').filter(s => s.is_active === true)
+      if (active.length !== 1 || !validId(active[0].id)) throw new Error('NO_ACTIVE_TERM')
+      const current = courses.filter(c => sameId(active[0].id, c.semester?.id))
+      if (part === 'bulletins') return readBulletins(current)
+      const course = current.find(c => sameId(c.id, options.courseId))
+      if (!course) throw new Error('COURSE_NOT_FOUND')
+      return readLearning(course)
     }
     if (part === 'book') {
       // 只读明确选中的课，绝不因空选项而遍历所有历史课程。
@@ -506,11 +543,80 @@ const lmsReader = r'''(async function readLms(options = {}) {
     return readCourse(catalog.get(String(options.courseId)), part)
   }
 
+  // The LMS uses an empty course_ids array for ALL semesters. Never send
+  // that query when this account has no published courses in the active one.
+  async function readBulletins(courses) {
+    const { page, scope } = options
+    const pageSize = 10
+    if (courses?.length === 0) {
+      if (page !== 1) throw new Error('INVALID_BULLETIN_QUERY')
+      return { scope, page, pages: 0, bulletins: [] }
+    }
+    const filters = { start_date: '', end_date: '', keyword: '' }
+    const conditions = courses
+      ? { ...filters, course_ids: courses.map(c => c.id) }
+      : { ...filters, classification_ids: [], read_count: false }
+    const path = courses ? '/api/course-bulletins?' : '/api/org-bulletin/bulletins?bulletin_id=&'
+    const data = await get(path + 'conditions=' + encodeURIComponent(JSON.stringify(conditions)) +
+      '&page=' + page + '&page_size=' + pageSize)
+    const rows = unique(list(data.bulletins, 'bulletins'), 'id', 'bulletins')
+    const { total, pages } = data
+    if (data.page !== page || data.page_size !== pageSize || !Number.isSafeInteger(total) || total < 0 ||
+        !Number.isSafeInteger(pages) || pages < 0 || pages > 10000 || page > Math.max(1, pages) ||
+        (pages !== Math.ceil(total / pageSize) && !(total === 0 && pages === 1)) ||
+        rows.length !== Math.min(pageSize, total - (page - 1) * pageSize)) throw new Error('INVALID_BULLETIN_PAGE')
+    const bulletins = []
+    for (const row of rows) {
+      const course = courses?.find(c => sameId(c.id, row.course_id))
+      if (courses && !course) throw new Error('COURSE_MISMATCH')
+      if (!visible(row) || (row.start_time != null && !(schoolTime(row.start_time) <= Date.now())) ||
+          (row.end_time != null && !(schoolTime(row.end_time) > Date.now()))) continue
+      const title = plainText(row.title)
+      const published = row.start_time ?? row.created_at
+      if (!title || !Number.isFinite(schoolTime(published))) throw new Error('INVALID_BULLETIN')
+      bulletins.push({
+        id: row.id, course_id: course?.id ?? null, course_name: course?.name ?? null,
+        title, content: plainText(row.content), published, uploads: files(row)
+      })
+    }
+    return { scope, page, pages, bulletins }
+  }
+
+  // Only the logged-in student's own activity counts. No rankings, class
+  // averages, submissions, answers or student identifier cross the bridge.
+  async function readLearning(course) {
+    const self = globalThis.globalData?.user?.id
+    if (!validId(self)) throw new Error('NO_CURRENT_USER')
+    const data = await get('/api/stat/students/' + self + '/courses/' + course.id)
+    if (data.course_id != null && !sameId(course.id, data.course_id)) throw new Error('COURSE_MISMATCH')
+    if (data.student_id != null && !sameId(self, data.student_id)) throw new Error('STUDENT_MISMATCH')
+    const percent = data.study_completeness
+    const stats = data.student_stats
+    if (!Number.isFinite(percent) || percent < 0 || percent > 100 || !stats || typeof stats !== 'object') {
+      throw new Error('INVALID_LEARNING_PROGRESS')
+    }
+    const activities = []
+    for (const [type, action] of [
+      ['homework', 'submitted'], ['exam', 'submitted'], ['courseware', 'viewed'],
+      ['bulletin', 'viewed'], ['interaction', 'participated']
+    ]) {
+      const completed = stats['complete_' + type + '_count']
+      const total = stats['should_' + action + '_' + type + '_count']
+      if (completed == null && total == null) continue
+      // The site can count a viewed bulletin even if none was required.
+      // Treat the two counts independently; the overall percentage is its own field.
+      if (!Number.isSafeInteger(completed) || !Number.isSafeInteger(total) || completed < 0 || total < 0) {
+        throw new Error('INVALID_LEARNING_COUNT')
+      }
+      activities.push({ type, completed, total })
+    }
+    return { course_id: course.id, percent, activities }
+  }
+
   async function readCourse(course, mode) {
     const base = '/api/courses/' + course.id
     const result = {}, warnings = []
-    // The app only needs visible modules for homework visibility checks.
-    // Keep the full book available to existing standalone readers.
+    // A caller can omit material metadata while keeping homework checks.
     const want = key => (mode === 'course' || mode === key) &&
       !(part === 'book' && options.includeResources === false && key === 'resources')
     async function read(key, load) {
@@ -525,39 +631,45 @@ const lmsReader = r'''(async function readLms(options = {}) {
     if (want('resources') || want('homeworks')) {
       const collection = await read('activities', async () => {
         const modules = unique(records(await get(base + '/modules'), 'modules'), 'id', 'modules')
-          .filter(m => [0, false, '0'].includes(m.is_hidden))
+          .filter(m => retained(m) && [0, false, '0'].includes(m.is_hidden))
           .map(m => scalar(m, 'id name sort'))
         const names = new Map(modules.map(m => [String(m.id), m.name]))
         const rows = records(await get(base + '/activities'), 'activities')
-        const activities = unique(rows.filter(a => {
+        const activities = rows.filter(a => {
           if (!sameId(a?.course_id, course.id)) throw new Error('COURSE_MISMATCH')
           // 未分章节的作业可用 0 或 null；不能把它与指向隐藏章节的作业混为一谈。
-          return a.published === true && ((a.type === 'homework' && [0, '0', null].includes(a.module_id)) ||
+          return retained(a) && a.published === true && ((a.type === 'homework' && [0, '0', null].includes(a.module_id)) ||
             (validId(a.module_id) && names.has(String(a.module_id)))) &&
             ((want('resources') && a.type === 'material') || a.type === 'homework')
-        }), 'id', 'activities')
+        })
         return { modules, activities, names }
       })
       result.modules = collection?.modules ?? null
-      const visible = a => (a.is_locked == null || a.is_locked === false) &&
-        (a.is_started === true || (a.is_started == null &&
-          (a.start_time == null || Date.parse(a.start_time) <= Date.now())))
-      const files = a => list(a.uploads ?? [], 'uploads').filter(f => f?.deleted !== true).map(f => {
-        if (!validId(f?.id) || typeof f.name !== 'string') throw new Error('INVALID_UPLOAD')
-        return { ...scalar(f, 'id name size type'), allow_download: typeof f.allow_download === 'boolean' ? f.allow_download : null }
-      })
+      const byType = type => unique(collection.activities.filter(a => a.type === type), 'id', 'activities')
       const section = a => ({ module_id: a.module_id, section: collection.names.get(String(a.module_id)) ?? null })
       if (want('resources')) result.resources = collection && await read('resources', () =>
-        collection.activities.filter(a => a.type === 'material' && visible(a)).flatMap(a =>
+        byType('material').filter(visible).flatMap(a =>
           files(a).map(f => ({ ...f, ...section(a), activity_id: a.id, activity_title: scalar(a, 'title').title }))))
       if (want('homeworks')) result.homeworks = collection && await read('homeworks', () =>
-        collection.activities.filter(a => a.type === 'homework').map(a => ({
-          ...scalar(a, 'id title start_time end_time is_closed is_started submit_by_group'), ...section(a),
-          deadline: scalar(a, 'deadline').deadline ?? scalar(a, 'end_time').end_time,
-          restricted: !visible(a),
-          description: visible(a) ? plainText(a.data?.description) : null,
-          uploads: visible(a) ? files(a) : []
-        })))
+        byType('homework').map(a => {
+          const allowed = visible(a)
+          let uploads = []
+          if (allowed) {
+            try { uploads = files(a) }
+            catch (err) {
+              if (mode !== 'course') throw err
+              if (!warnings.includes('uploads INVALID_UPLOAD')) warnings.push('uploads INVALID_UPLOAD')
+              uploads = null
+            }
+          }
+          return {
+            ...scalar(a, 'id title start_time end_time is_closed is_started submit_by_group'), ...section(a),
+            deadline: scalar(a, 'deadline').deadline ?? scalar(a, 'end_time').end_time,
+            restricted: !allowed,
+            description: allowed ? plainText(a.data?.description) : null,
+            uploads
+          }
+        }))
     }
     if (want('attendance')) result.attendance = await read('attendance', async () => {
       // 用当前页面提供的本人 ID，不接收调用者指定的学号或其他同学的编号。
@@ -589,8 +701,8 @@ const lmsReader = r'''(async function readLms(options = {}) {
     return mode === 'course' ? { course, ...result, warnings } : result
   }
   const todos = await get('/api/todos')
-  const courseTasks = list(todos.todo_list, 'todo_list').map(row =>
-    pick(row, 'id course_id course_code course_name title type end_time is_locked'))
+  const courseTasks = records(todos, 'todo_list').map(row =>
+    scalar(row, 'id course_id course_code course_name title type end_time is_locked'))
   if (part === 'tasks') return { courseTasks }
 
   // 不使用调用方传来的链接、锁定状态或课程名。只允许当前列表中唯一匹配的条目。
@@ -605,7 +717,7 @@ const lmsReader = r'''(async function readLms(options = {}) {
   if (exam) {
     // 测验列表的行可能没有 course_id，查询范围由当前待办的课程限定。
     const data = await get('/api/courses/' + task.course_id + '/exams')
-    const found = list(data.exams, 'exams').filter(e => sameId(e.id, task.id))
+    const found = records(data, 'exams').filter(e => sameId(e?.id, task.id))
     if (found.length !== 1) throw new Error('EXAM_NOT_UNIQUE_OR_MISSING')
     row = found[0]
   } else {
@@ -615,6 +727,7 @@ const lmsReader = r'''(async function readLms(options = {}) {
       ((!exam || row.course_id != null) && !sameId(row.course_id, task.course_id))) {
     throw new Error('TASK_MISMATCH')
   }
+  if (!visible(row)) throw new Error('TASK_LOCKED_OR_UNKNOWN')
 
   // 用惰性模板读取富文本，不将节点挂载到页面，不加载图片或附件。
   function plainText(value) {
@@ -631,16 +744,260 @@ const lmsReader = r'''(async function readLms(options = {}) {
     return text.replace(/https?:\/\/[^\s<>"'，。]+/gi, '[链接]')
       .replace(/\u00a0/g, ' ').replace(/\n{3,}/g, '\n\n').trim() || null
   }
+  const direct = scalar(row, 'deadline end_time score_percentage submit_times')
+  const nested = scalar(row.data, 'score_percentage submit_times')
   const detail = {
-    ...pick(row, 'start_time end_time is_closed submit_by_group user_submit_count'),
-    deadline: row.deadline ?? row.end_time ?? task.end_time,
+    ...scalar(row, 'start_time end_time is_closed submit_by_group user_submit_count'),
+    deadline: direct.deadline ?? direct.end_time ?? task.end_time,
     description: plainText(exam ? row.description ?? row.data?.description : row.data?.description),
-    score_percentage: row.score_percentage ?? row.data?.score_percentage ?? null,
-    submit_times: row.submit_times ?? row.data?.submit_times ?? null,
-    uploads: exam ? [] : list(row.uploads ?? [], 'uploads').map(file =>
-      pick(file, 'id name size type allow_download'))
+    score_percentage: direct.score_percentage ?? nested.score_percentage,
+    submit_times: direct.submit_times ?? nested.submit_times,
+    uploads: exam ? [] : files(row)
   }
   return { task, detail }
+})''';
+const serviceReader = r'''(async function readService(query = {}) {
+  const { part } = query
+  const routes = {
+    rooms: ['workflow.cuc.edu.cn', '/reservation/fe/site/special/special', 'date'],
+    labs: ['lemdsys.cuc.edu.cn', '/App/model/LabOpen/lablist.html', 'keyword', 'previous'],
+    balance: ['pcard.cuc.edu.cn', '/servicehall/casClient/login'],
+    transactions: ['pcard.cuc.edu.cn', '/servicehall/ykt/query', 'days', 'complete']
+  }
+  if (!Object.hasOwn(routes, part)) throw new Error('UNKNOWN_PART')
+  const [host, path, ...allowed] = routes[part]
+  if (Object.keys(query).some(k => k !== 'part' && !allowed.includes(k))) throw new Error('UNSUPPORTED_PARAMETER')
+  if (globalThis.location?.origin !== 'https://' + host || location.pathname !== path) throw new Error('WRONG_ORIGIN')
+  const ensure = (ok, code = 'INVALID_SERVICE_RESULT') => {
+    if (!ok) throw new Error(code)
+  }
+  const realDate = value => {
+    if (typeof value !== 'string' || !/^20\d\d-\d\d-\d\d$/.test(value)) return false
+    const millis = Date.parse(value + 'T00:00:00Z')
+    return Number.isFinite(millis) && new Date(millis).toISOString().slice(0, 10) === value
+  }
+  const wait = async predicate => {
+    const until = Date.now() + 13000
+    do {
+      if (document.querySelector('input[type=password]')) throw new Error('CHECK_LOGIN')
+      if (predicate()) return
+      await new Promise(resolve => setTimeout(resolve, 150))
+    } while (Date.now() < until)
+    throw new Error('PAGE_TIMEOUT')
+  }
+  const text = node => node?.innerText?.trim() ?? ''
+  const all = (root, selector) => [...root.querySelectorAll(selector)]
+
+  if (part === 'rooms') {
+    const { date } = query
+    ensure(new URLSearchParams(location.search).get('id') === '33', 'WRONG_ORIGIN')
+    ensure(realDate(date), 'INVALID_DATE')
+    const get = async suffix => {
+      const response = await fetch('https://' + host + '/reservation/' + suffix, {
+        method: 'GET', credentials: 'same-origin', redirect: 'manual', cache: 'no-store',
+        signal: AbortSignal.timeout(12000), headers: { Accept: 'application/json' }
+      })
+      if (response.status === 401 || response.type === 'opaqueredirect' ||
+          response.headers.get('content-type')?.includes('text/html')) throw new Error('CHECK_LOGIN')
+      if (response.status === 403) throw new Error('ACCESS_DENIED')
+      if (!response.ok) throw new Error('HTTP_' + response.status)
+      const json = await response.json()
+      ensure(json?.e === 'OK' && json?.d != null, 'ROOM_QUERY_FAILED')
+      return json.d
+    }
+    // Topic 33 is the official classroom lending directory, not a room ID supplied by the caller.
+    const directory = await get('api/topic/resource-list?id=33&p=1&pageSize=10')
+    const groups = directory.resources
+    ensure(Array.isArray(groups) && groups.length > 0 && groups.length <= 10 &&
+      Number(directory.page) === 1 && directory.total === groups.length &&
+      groups.every(g => Number.isSafeInteger(g?.id) && g.id > 0 &&
+        typeof g.name === 'string' && g.name.startsWith('教室借用')) &&
+      new Set(groups.map(g => g.id)).size === groups.length, 'INVALID_ROOM_LIST')
+    const result = []
+    const range = encodeURIComponent(JSON.stringify({ start_date: date, end_date: date }))
+    for (const group of groups) {
+      const data = await get('site/resource/calendar?id=' + group.id + '&collective=0&date=' + range)
+      // Some campus services fall back to their first open date. Never substitute it.
+      ensure(Array.isArray(data.day) && data.day.length === 1 && data.day[0] === date &&
+        data.data && Object.hasOwn(data.data, date), 'ROOM_DATE_MISMATCH')
+      const byRoom = data.data[date]
+      const slots = data.time
+      const validIds = rows => Array.isArray(rows) && rows.every(r => Number.isSafeInteger(r?.id) && r.id > 0) &&
+        new Set(rows.map(r => r.id)).size === rows.length
+      ensure(validIds(slots) && validIds(data.resource) && byRoom && slots.length > 0 &&
+        data.resource.length > 0 && Object.keys(byRoom).length === data.resource.length, 'INVALID_ROOM_GRID')
+      const times = slots.map(s => {
+        const toMinutes = str => {
+          ensure(typeof str === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d:00$/.test(str), 'INVALID_ROOM_TIME')
+          return Number(str.slice(0, 2)) * 60 + Number(str.slice(3, 5))
+        }
+        const start = toMinutes(s.start_time), end = toMinutes(s.end_time)
+        ensure(end > start && s.str_time === s.start_time.slice(0, 5) + '-' + s.end_time.slice(0, 5), 'INVALID_ROOM_TIME')
+        return [start, end]
+      })
+      ensure(times.every(([s], i) => !i || s >= times[i - 1][1]), 'INVALID_ROOM_TIME')
+      const rooms = data.resource.map(r => {
+        const grid = byRoom[r.id]
+        ensure(grid && typeof r.name === 'string' && r.name.trim() &&
+          Object.keys(grid).length === times.length, 'INVALID_ROOM_GRID')
+        const available = []
+        for (const [i, slot] of slots.entries()) {
+          const cell = grid[slot.id]
+          ensure(Number.isSafeInteger(cell?.status), 'INVALID_ROOM_CELL')
+          // Only the explicit "可预约" combination is known to indicate availability.
+          // An occupied, read-only or unknown cell is never promoted to free.
+          if (cell.status === 0 && cell.read_only === false && Number.isSafeInteger(cell.num) && cell.num > 0 &&
+              Number.isSafeInteger(cell.total) && cell.total > 0 && Number.isSafeInteger(cell.amount) &&
+              cell.amount >= 0 && cell.amount < cell.total) available.push(i)
+        }
+        const match = r.name.trim().match(/^(.+?)@座位数量\s*(\d+)$/)
+        return { name: match ? match[1].trim() : r.name.trim(), seats: match ? Number(match[2]) : null, available }
+      })
+      result.push({ group: group.name, times, rooms })
+    }
+    return { date, groups: result }
+  }
+
+  if (part === 'labs') {
+    const { keyword = '', previous = 0 } = query
+    ensure(typeof keyword === 'string' && keyword.length <= 60 && !/[\u0000-\u001f]/.test(keyword) &&
+      Number.isSafeInteger(previous) && previous >= 0, 'INVALID_LAB_QUERY')
+    const rows = () => all(document, '#devlist > li.kg .wdyy_box')
+    const footer = () => text(document.querySelector('#devlist .layui-flow-more'))
+    const ready = () => ['加载更多', '没有更多了'].includes(footer()) &&
+      rows().every(el => text(el.querySelector('h2 span')))
+    await wait(ready)
+    const input = document.querySelector('#txtkey')
+    ensure(input && typeof input.value === 'string')
+    if (previous > 0) {
+      // Only a user asking for the next page can trigger a read on this listing.
+      const next = document.querySelector('#devlist .layui-flow-more cite')
+      ensure(input.value === keyword && rows().length === previous && text(next) === '加载更多', 'STALE_LIST')
+      next.click()
+      await wait(() => ready() && (rows().length > previous || footer() === '没有更多了'))
+    } else if (input.value !== keyword) {
+      const search = document.querySelector('#search')
+      ensure(text(search) === '搜索' && search.tagName === 'A' && !search.closest('form'))
+      const old = document.querySelector('#devlist .layui-flow-more')
+      input.value = keyword
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      search.click()
+      await wait(() => !old.isConnected && ready())
+    }
+    const ids = new Set()
+    const labs = rows().map(el => {
+      const title = el.querySelector('h2')
+      const name = title.firstChild?.nodeType === 3 ? title.firstChild.textContent.trim() : ''
+      const daily = text(title.querySelector('span'))
+      const link = all(el.parentElement, '.kg_box a').find(a => a.textContent.trim() === '详情')
+      ensure(name && daily && daily.length <= 32 && link && link.origin === location.origin &&
+        link.pathname === '/App/model/LabOpen/Lab_detail.html', 'INVALID_LAB')
+      const params = new URL(link.href).searchParams
+      const id = params.get('SYSBH')
+      ensure(/^[0-9]{1,20}$/.test(id) && params.get('opentype') === '1' && !ids.has(id), 'INVALID_LAB')
+      ids.add(id)
+      // The generic "已开放" flag is not an indication of availability TODAY.
+      return { id, name, address: text(el.querySelector('.sysdz')), daily }
+    })
+    ensure(!previous || labs.length >= previous, 'STALE_LIST')
+    return { labs, more: footer() === '加载更多' }
+  }
+
+  // Read only what the card portal renders. Never call account APIs with a
+  // supplied user identifier, or return any card number, user or payment URL.
+  const cents = str => {
+    const m = /^([+-]?)(\d+)(?:\.(\d{1,2}))?$/.exec(str)
+    ensure(m, 'INVALID_AMOUNT')
+    const value = Number(m[2]) * 100 + Number((m[3] ?? '').padEnd(2, '0'))
+    ensure(Number.isSafeInteger(value), 'INVALID_AMOUNT')
+    return m[1] === '-' ? -value : value
+  }
+  if (part === 'balance') {
+    await wait(() => all(document, '.card1').some(e => /卡余额[：:]\s*[¥￥]\s*-?\d/.test(text(e))))
+    const cards = all(document, '.card1').filter(e => text(e).includes('卡余额'))
+    ensure(cards.length === 1, 'AMBIGUOUS_CARD')
+    const value = text(cards[0])
+    const match = /卡余额[：:]\s*[¥￥]\s*(-?\d+(?:\.\d{1,2})?)(?=\s|元|$)/.exec(value)
+    ensure(match, 'INVALID_AMOUNT')
+    const status = /账户状态[：:\s]*(正常|挂失|冻结|注销|停用|异常)/.exec(value)?.[1] ?? null
+    return { cents: cents(match[1]), status }
+  }
+
+  ensure(new URLSearchParams(location.search).get('code') === '5', 'WRONG_ORIGIN')
+  const { days, complete = false } = query
+  ensure((days === undefined || [1, 7, 30].includes(days)) && typeof complete === 'boolean', 'INVALID_CARD_QUERY')
+  const field = selector => document.querySelector(selector)?.value?.trim()
+  const records = () => all(document, 'table.result tr.aslist')
+  const noRows = () => document.querySelector('#noData')?.getClientRects().length > 0
+  const pageNumber = () => /^第\s*(\d+)\s*\/\s*(\d+)\s*页$/.exec(field('#showPage'))
+  const count = () => Number(/^共\s*(\d+)\s*条$/.exec(field('#showTotal'))?.[1])
+  const ready = () => records().length > 0 && pageNumber() || noRows() && count() === 0
+  await wait(ready)
+
+  // The school updates these controls only after replacing the table. An
+  // empty result can be followed by another empty result with the same label.
+  const update = async button => {
+    const marker = document.querySelector('#showPage')
+    ensure(marker && button?.tagName === 'INPUT' && !button.disabled && !button.closest('form'),
+      'INVALID_CARD_QUERY')
+    const before = records()[0]
+    let changed = false
+    const observer = new MutationObserver(() => { changed = true })
+    observer.observe(marker, { attributes: true, attributeFilter: ['value'] })
+    try {
+      button.click()
+      await wait(() => (changed || !marker.isConnected) && !before?.isConnected && ready())
+    } finally { observer.disconnect() }
+  }
+  const end = field('#endtime')
+  let start = field('#starttime')
+  ensure(realDate(start) && realDate(end) && start <= end, 'INVALID_DATE')
+  if (days !== undefined) {
+    // Anchor the inclusive range to the date shown by the card site.
+    const since = new Date(Date.parse(end + 'T00:00:00Z') - (days - 1) * 86400000).toISOString().slice(0, 10)
+    if (since !== start) {
+      const input = document.querySelector('#starttime')
+      const button = document.querySelector('#querybtn')
+      ensure(input?.type === 'date' && !input.disabled && !input.readOnly &&
+        button?.value === '查询' && button.type === 'submit', 'INVALID_CARD_QUERY')
+      input.value = since
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      await update(button)
+      start = since
+    }
+  }
+
+  const total = count(), pages = Number(pageNumber()?.[2])
+  ensure(Number.isSafeInteger(total) && total >= 0, 'INVALID_TRANSACTION_PAGE')
+  const items = []
+  const canExpand = pages > 1 && pages <= 5
+  const limit = complete && canExpand ? pages : 1
+  for (let page = 1; page <= limit; page++) {
+    if (page > 1) {
+      const next = all(document, 'input[type=button]').filter(b => b.value === '下一页' && b.getClientRects().length)
+      ensure(next.length === 1, 'INVALID_TRANSACTION_PAGE')
+      await update(next[0])
+    }
+    const headers = all(document, 'table.result th').map(text)
+    ensure(headers.join('|') === '商户名称|交易金额（元）|交易时间|交易事件', 'INVALID_TRANSACTION_COLUMNS')
+    ensure(start === field('#starttime') && end === field('#endtime'), 'INVALID_DATE')
+    const rows = records()
+    if (!rows.length && noRows() && total === 0) return { start, end, total, items }
+    const number = pageNumber()
+    ensure(Number(number?.[1]) === page && Number(number?.[2]) === pages &&
+      Number.isSafeInteger(pages) && pages >= page && count() === total && rows.length > 0,
+    'INVALID_TRANSACTION_PAGE')
+    for (const row of rows) {
+      const cells = all(row, 'td').map(text)
+      const [merchant, amount, time, event] = cells
+      const day = time?.slice(0, 10)
+      ensure(cells.length === 4 && merchant && event && realDate(day) && day >= start && day <= end &&
+        /^(?:20\d\d-\d\d-\d\d) (?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d$/.test(time), 'INVALID_TRANSACTION')
+      items.push({ merchant, cents: cents(amount), time, event })
+    }
+    ensure(total >= items.length && (page === pages) === (total === items.length), 'INVALID_TRANSACTION_PAGE')
+  }
+  return { start, end, total, items, canExpand: canExpand && items.length < total }
 })''';
 const semesterReader = r'''(async function readSemester(reader) {
   const { semesters, courses } = await reader({ part: 'courses', client: true })
@@ -650,7 +1007,9 @@ const semesterReader = r'''(async function readSemester(reader) {
   const book = { schema: 'cuc-courses/1', courses: [] }
   for (let i = 0; i < selected.length; i += 12) {
     const batch = selected.slice(i, i + 12)
-    const result = await reader({ part: 'book', client: true, includeResources: false, courseIds: batch.map(c => c.id) })
+    // Both the homework list and the material index come from the same
+    // modules + activities requests. No file or preview URLs are needed.
+    const result = await reader({ part: 'book', client: true, includeResources: true, courseIds: batch.map(c => c.id) })
     if (result.schema !== book.schema || result.courses.length !== batch.length ||
         result.courses.some((c,j) => String(c.id) !== String(batch[j].id) || c.name !== batch[j].name ||
           String(c.semester?.id) !== String(current[0].id))) {

@@ -7,7 +7,7 @@
         android:usesCleartextTraffic="false"
         android:icon="@mipmap/cuc_launcher">
         <activity
-            android:name=".MainActivity"
+            android:name="cn.cuchelper.cuc_helper.MainActivity"
             android:exported="true"
             android:launchMode="singleTop"
             android:taskAffinity=""

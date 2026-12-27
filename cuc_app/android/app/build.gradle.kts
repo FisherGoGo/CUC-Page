@@ -14,7 +14,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "cn.cuchelper.cuc_helper"
+        applicationId = "io.github.fishergogo.cucpage"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
@@ -28,11 +28,10 @@ android {
     }
 
     buildTypes {
-        release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+        debug {
+            applicationIdSuffix = ".debug"
         }
+        // Release APKs are signed separately with tool/sign-android.ps1.
     }
 }
 

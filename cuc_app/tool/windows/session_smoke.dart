@@ -40,6 +40,21 @@ Future<void> _run(String? phase) async {
   switch (phase) {
     case 'seed':
       await _campus.invokeMethod<void>('clear');
+      try {
+        await _campus.invokeMethod<void>('openActivity', {
+          'courseId': '0',
+          'activityId': '0',
+        });
+        throw StateError('Fixture must not launch external activities');
+      } on PlatformException catch (error) {
+        if (error.code != 'blocked') rethrow;
+      }
+      try {
+        await _campus.invokeMethod<void>('openService', {'service': 'unknown'});
+        throw StateError('Fixture must not launch school services');
+      } on PlatformException catch (error) {
+        if (error.code != 'blocked') rethrow;
+      }
       await _expect('seedFixture', true);
       await _expect('saveSession', 'unavailable', 'other');
       await _expect('saveSession', 'saved', 'academic');

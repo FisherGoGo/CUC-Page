@@ -1,4 +1,5 @@
 import 'package:cuc_page/app/campus_app.dart';
+import 'package:cuc_page/app/navigation/campus_bar.dart';
 import 'package:cuc_page/core/storage/app_preferences.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -22,7 +23,12 @@ Future<void> press(WidgetTester t, Finder f) async {
   expect(t.takeException(), isNull);
 }
 
-Future<void> tap(WidgetTester t, String label) => press(t, find.text(label));
+Future<void> tap(WidgetTester t, String label) => press(
+  t,
+  label == '作业'
+      ? find.descendant(of: find.byType(CampusBar), matching: find.text(label))
+      : find.text(label),
+);
 
 void main() {
   for (final size in [
@@ -38,7 +44,7 @@ void main() {
         await showApp(t, size, dark: size.width == 393 || size.width == 1050);
         expect(find.text('课程'), findsNothing);
         expect(find.text('计算机网络[04]'), findsWidgets);
-        await tap(t, '日程');
+        await tap(t, '课表');
         await press(t, find.byTooltip('下一周'));
         expect(find.text('第12周'), findsOneWidget);
         await tap(t, '回到本周');
@@ -53,14 +59,14 @@ void main() {
           await t.drag(find.text('考勤'), const Offset(0, -320));
           await t.pumpAndSettle();
         }
-        expect(find.text('成绩构成'), findsOneWidget);
+        expect(find.text('计分组成'), findsOneWidget);
         expect(find.text('30%'), findsOneWidget);
-        expect(find.text('资料'), findsNothing);
-        if (find.text('查看本课任务').evaluate().isEmpty) {
-          await t.drag(find.text('成绩构成'), const Offset(0, 440));
+        expect(find.text('课程资料'), findsOneWidget);
+        if (find.text('本课作业与测验').evaluate().isEmpty) {
+          await t.drag(find.text('计分组成'), const Offset(0, 440));
           await t.pumpAndSettle();
         }
-        await tap(t, '查看本课任务');
+        await tap(t, '本课作业与测验');
         expect(find.text('网络实验报告'), findsWidgets);
         expect(find.text('分镜脚本'), findsNothing);
         expect(find.text('网络层练习'), findsNothing);
@@ -69,7 +75,7 @@ void main() {
         expect(find.text('网络实验报告'), findsNothing);
         await press(
           t,
-          size.width < 850 ? find.text('任务').last : find.text('任务').first,
+          size.width < 850 ? find.text('作业').last : find.text('作业').first,
         );
         expect(find.text('分镜脚本'), findsWidgets);
         if (size.width < 850) await tap(t, '分镜脚本');
@@ -79,6 +85,7 @@ void main() {
         await tap(t, '撤销已处理');
         if (size.width < 850) await press(t, find.byTooltip('关闭'));
         await tap(t, '学业');
+        await tap(t, '学分进度');
         expect(find.textContaining('45.5', findRichText: true), findsWidgets);
         expect(find.text('专业核心课程组'), findsNothing);
         await tap(t, '专业教育类');
@@ -96,22 +103,28 @@ void main() {
     );
   }
 
-  testWidgets('phone gestures and search drill into the selected task', (
-    t,
-  ) async {
-    await showApp(t, const Size(393, 852));
-    await tap(t, '日程');
-    await t.fling(find.text('计算机网络[04]'), const Offset(-240, 0), 900);
-    await t.pumpAndSettle();
-    expect(find.text('第12周'), findsOneWidget);
-    await press(t, find.byTooltip('搜索'));
-    await t.enterText(find.byType(TextField), '模型分析');
-    await t.pumpAndSettle();
-    await press(t, find.text('模型分析').last);
-    expect(find.text('任务详情'), findsOneWidget);
-    expect(find.text('2111030325-自然语言理解与生成[01]'), findsOneWidget);
-    await t.pumpWidget(const SizedBox());
-  });
+  testWidgets(
+    'phone day swipe, week swipe and search open the intended target',
+    (t) async {
+      await showApp(t, const Size(393, 852));
+      await tap(t, '课表');
+      await t.fling(find.text('计算机网络[04]'), const Offset(-240, 0), 900);
+      await t.pumpAndSettle();
+      expect(find.text('第11周'), findsOneWidget);
+      expect(find.text('操作系统[01]'), findsOneWidget);
+      await tap(t, '周课表');
+      await t.fling(find.text('计算机网络').first, const Offset(-240, 0), 900);
+      await t.pumpAndSettle();
+      expect(find.text('第12周'), findsOneWidget);
+      await press(t, find.byTooltip('搜索'));
+      await t.enterText(find.byType(TextField), '模型分析');
+      await t.pumpAndSettle();
+      await press(t, find.text('模型分析').last);
+      expect(find.text('作业详情'), findsOneWidget);
+      expect(find.text('2111030325-自然语言理解与生成[01]'), findsOneWidget);
+      await t.pumpWidget(const SizedBox());
+    },
+  );
   testWidgets('desktop calendar keys work before the first mouse click', (
     t,
   ) async {
@@ -120,7 +133,7 @@ void main() {
     await t.sendKeyEvent(LogicalKeyboardKey.digit2);
     await t.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     await t.pumpAndSettle();
-    expect(find.text('课表'), findsOneWidget);
+    expect(find.text('周课表'), findsOneWidget);
     await t.sendKeyEvent(LogicalKeyboardKey.pageUp);
     await t.pumpAndSettle();
     expect(find.text('第10周'), findsOneWidget);

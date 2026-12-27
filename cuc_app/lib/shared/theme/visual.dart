@@ -49,7 +49,7 @@ ThemeData design(bool dark) {
   final colors = ColorScheme.fromSeed(
     seedColor: fire,
     brightness: dark ? Brightness.dark : Brightness.light,
-    primary: dark ? const Color(0xFFFF8056) : const Color(0xffdf400e),
+    primary: dark ? const Color(0xFFFF8056) : const Color(0xffca390c),
     onPrimary: dark ? const Color(0xff24140f) : Colors.white,
     primaryContainer: dark ? const Color(0xff44261e) : const Color(0xfffff0ea),
     onPrimaryContainer: dark

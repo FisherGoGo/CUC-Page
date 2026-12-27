@@ -1,13 +1,14 @@
 import 'package:cuc_page/core/format.dart';
+import 'package:cuc_page/core/format/course_title.dart';
 import 'package:cuc_page/core/time/calendar.dart' hide origin;
 import 'package:cuc_page/features/exams/presentation/exam_list.dart';
 import 'package:cuc_page/features/schedule/domain/account_week.dart';
 import 'package:cuc_page/features/schedule/domain/lesson_label.dart';
+import 'package:cuc_page/features/schedule/presentation/calendar_pager.dart';
+import 'package:cuc_page/features/schedule/presentation/free_period.dart';
 import 'package:cuc_page/features/schedule/presentation/lesson_detail.dart';
 import 'package:cuc_page/features/schedule/presentation/week_picker.dart';
 import 'package:cuc_page/features/tasks/domain/assignment.dart';
-import 'package:cuc_page/features/tasks/presentation/deadline.dart';
-import 'package:cuc_page/features/tasks/presentation/task_detail.dart';
 import 'package:cuc_page/features/tasks/presentation/task_row.dart';
 import 'package:cuc_page/features/today/application/day_agenda.dart';
 import 'package:cuc_page/features/today/application/today_controller.dart';
@@ -26,6 +27,7 @@ class TodayPage extends StatelessWidget {
     required this.controller,
     required this.onTask,
     required this.onTasks,
+    required this.onRooms,
     required this.onExams,
     required this.onCourse,
     required this.onSchedule,
@@ -33,169 +35,273 @@ class TodayPage extends StatelessWidget {
   final CampusData sync;
   final TodayController controller;
   final ValueChanged<Assignment> onTask;
-  final VoidCallback onTasks, onExams;
+  final VoidCallback onExams;
+  final ValueChanged<int> onTasks;
+  final RoomShortcut onRooms;
   final ValueChanged<String> onCourse;
   final ValueChanged<int> onSchedule;
 
   @override
   Widget build(BuildContext context) {
     final selected = controller.activeDay(sync);
-    final showPast = controller.showPast;
-    final processed = context.wide && controller.processed;
+    final week = sync.weekAt(selected);
+    final pin =
+        !context.wide &&
+        week != null &&
+        MediaQuery.sizeOf(context).height >= 540;
+    return CalendarPager(
+      day: selected,
+      header: pin
+          ? Padding(
+              padding: EdgeInsets.symmetric(horizontal: context.inset),
+              child: WeekStrip(sync: sync, week: week, controller: controller),
+            )
+          : null,
+      available: (day) => sync.weekAt(day) != null,
+      onSelect: (day) => controller.selectDay(sync, day),
+      page: (day) => _content(context, day, pin),
+    );
+  }
+
+  Widget _content(BuildContext context, int selected, bool pinned) {
+    final wide = context.wide;
+    final prefs = context.preferences;
+    final processed =
+        wide &&
+        (selected == sync.today
+            ? prefs.homeProcessed
+            : controller.processed && selected == controller.activeDay(sync));
     final agenda = DayAgenda(sync, selected, processed: processed);
     final DayAgenda(
       :week,
       :current,
-      :pending,
-      :passed,
-      :next,
-      :upcoming,
-      :tomorrow,
-      :others,
+      :following,
+      :nextDeadline,
+      :due,
+      :upcomingWork,
       :later,
     ) = agenda;
     void showLesson(AccountLesson l) =>
         showLessonSheet(context, sync, l, onCourse: onCourse, onTask: onTask);
+
+    final finishedFirst = current && agenda.passed.length >= 2;
+    final expanded =
+        controller.showFinished && selected == controller.activeDay(sync);
+    final deadlinesFirst =
+        !wide &&
+        current &&
+        due.isNotEmpty &&
+        agenda.pending.isEmpty &&
+        !agenda.events.whereType<ExamEvent>().any(
+          (e) => e.exam.end == null || e.exam.end! > agenda.minute,
+        );
+    final limit = wide ? 6 : 3;
+    final allWork =
+        controller.showAllWork && selected == controller.activeDay(sync);
+    final longDay =
+        !wide &&
+        !deadlinesFirst &&
+        current &&
+        agenda.pending.length + agenda.events.whereType<ExamEvent>().length >=
+            4;
     final main = <Widget>[
-      if (week != null)
+      if (week != null && !pinned)
         WeekStrip(
           sync: sync,
           week: week,
           controller: controller,
-          arrows: context.wide,
+          day: selected,
+          arrows: wide,
         ),
-      if (sync.alerts.isNotEmpty &&
-          current &&
-          !sync.alerts.entries.every(
-            (e) => pending.any((l) => l.eventKey == e.key),
-          ))
+      if (sync.alerts.isNotEmpty && current)
         noticeLine(
           context,
           '${sync.alerts.length} 项日程变动 · 查看详情',
           () => showChanges(context, sync),
         ),
-      if (!current)
-        Row(
-          children: [
-            Expanded(
-              child: Text(fullDay(selected), style: style(18, weight: semi)),
-            ),
-            actionLink(
-              context,
-              '回到今天',
-              () => controller.selectDay(sync, sync.today),
-            ),
-          ],
+      if (longDay && nextDeadline != null)
+        Tap(
+          onTap: () => onTask(nextDeadline),
+          padding: const EdgeInsets.symmetric(vertical: 10),
+          child: Row(
+            children: [
+              Text(
+                '${clock(nextDeadline.due!)} 截止',
+                style: style(14, weight: semi, color: context.c.primary),
+              ),
+              gap,
+              Expanded(
+                child: Text(
+                  nextDeadline.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: style(15, weight: semi),
+                ),
+              ),
+              Icon(Icons.chevron_right, size: 18, color: context.muted),
+            ],
+          ),
         ),
+    ];
+    final schedule = <Widget>[
+      sectionHeading(
+        current ? '今日课表' : '${dayLabel(selected, sync.today)}课表',
+        size: wide ? 23 : 18,
+        action: current
+            ? actionLink(
+                context,
+                '周课表',
+                () => onSchedule(selected),
+                icon: Icons.view_week_outlined,
+                size: wide ? 16 : 14,
+              )
+            : actionLink(
+                context,
+                '回到今天',
+                () => controller.selectDay(sync, sync.today),
+                arrow: false,
+                icon: Icons.today,
+                size: wide ? 16 : 14,
+              ),
+      ),
+      const Divider(),
       if (sync.week == null)
         emptyNote(context, '今天的课表尚未同步')
       else if (week == null)
-        emptyNote(context, '本周课表尚未更新，可在日程中查看上次同步的课表。')
-      else if (current && upcoming != null)
-        timelineCursor(context, upcoming, agenda.minute)
-      else if (pending.isEmpty)
-        sectionHeading(
-          passed.isEmpty ? '当天没有排课' : '今天的课已结束',
-          size: 18,
-          action: actionLink(context, '周课表', () => onSchedule(selected)),
+        emptyNote(context, '本周课表尚未更新，可在「课表」中查看上次同步的内容。')
+      else if (agenda.pending.isEmpty &&
+          agenda.passed.isEmpty &&
+          !agenda.events.any((e) => e is ExamEvent))
+        emptyNote(context, '当天没有排课'),
+      if (finishedFirst)
+        Tap(
+          onTap: controller.toggleFinished,
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '已结束 ${agenda.passed.length} 节课',
+                  style: style(15, color: context.muted),
+                ),
+              ),
+              Text(
+                expanded ? '收起' : '展开',
+                style: style(14, color: context.c.primary),
+              ),
+              Icon(
+                expanded ? Icons.expand_less : Icons.expand_more,
+                color: context.c.primary,
+                size: 19,
+              ),
+            ],
+          ),
         ),
-      if (showPast)
-        for (final l in passed)
-          timelineLesson(context, sync, l, false, showLesson),
       for (final event in agenda.events)
-        timelineEvent(
-          context,
-          sync,
-          event,
-          next: next,
-          showLesson: showLesson,
-          openTask: onTask,
-        ),
-      if (current && next == null && tomorrow != null) ...[
+        if (event is! DeadlineEvent &&
+            !(finishedFirst &&
+                !expanded &&
+                event is ClassEvent &&
+                agenda.passed.contains(event.lesson)))
+          AgendaLine(
+            event: event,
+            sync: sync,
+            agenda: agenda,
+            onLesson: showLesson,
+            onRooms: onRooms,
+          ),
+      if (following != null) ...[
         const Divider(),
         summaryTile(
           context,
           Icon(Icons.wb_sunny_outlined, color: context.c.primary),
-          '明天 ${time(tomorrow.start)}  ${tomorrow.label}',
-          tomorrow.room,
-          () => showLesson(tomorrow),
+          '${following.day == selected + 1 ? '明天' : fullDay(following.day)} '
+          '${time(following.start)}  ${splitTitle(following.label).$2}',
+          following.room,
+          () => showLesson(following),
         ),
       ],
-      if (passed.isNotEmpty)
-        Align(
-          alignment: Alignment.centerLeft,
-          child: actionLink(
-            context,
-            showPast ? '收起已结束课程' : '已结束 ${passed.length} 门课',
-            controller.togglePast,
-            icon: showPast ? Icons.expand_less : Icons.expand_more,
-            color: context.muted,
-            arrow: false,
-          ),
-        ),
     ];
-    final other = <Widget>[
-      if (context.wide) ...[
-        sectionHeading(
-          '近期任务',
-          size: 24,
-          action: actionLink(context, '全部任务', onTasks, size: 17),
-        ),
-        const SizedBox(height: 6),
-        lineTabs(
+
+    List<Widget> tasks(Iterable<Assignment> rows) => [
+      for (final item in rows) ...[
+        TaskRow(sync: sync, item: item, onOpen: onTask, compact: true),
+        Divider(indent: wide ? 46 : 38),
+      ],
+    ];
+    Widget heading(String text) => Padding(
+      padding: EdgeInsets.only(top: wide ? 26 : 17, bottom: wide ? 6 : 3),
+      child: Text(
+        text,
+        style: style(wide ? 18 : 15, weight: semi, color: context.muted),
+      ),
+    );
+    final deadlines = <Widget>[
+      if (!wide) const SizedBox(height: 10),
+      sectionHeading(
+        current ? '今日截止' : '当天截止',
+        size: wide ? 23 : 18,
+        action: actionLink(
           context,
-          const ['未处理', '已处理'],
-          processed ? 1 : 0,
-          (i) => controller.setProcessed(i == 1),
+          '当天作业',
+          () => onTasks(selected),
+          size: wide ? 16 : 14,
         ),
-        const Divider(),
-      ] else
-        const Divider(height: 22),
+      ),
+      const Divider(),
       if (sync.tasks == null && sync.book == null)
         emptyNote(context, '畅课任务尚未同步')
-      else if (others.isEmpty && context.wide)
-        emptyNote(context, processed ? '暂无已处理的后续任务' : '暂无其他待办')
-      else
-        for (final w in others.take(
-          context.wide
-              ? 4
-              : next == null
-              ? 3
-              : 1,
-        )) ...[
-          if (context.wide)
-            TaskRow(sync: sync, item: w, onOpen: onTask, compact: true)
-          else
-            Tap(
-              onTap: () => onTask(w),
-              onLongPress: () => markTask(context, sync, w),
-              padding: const EdgeInsets.symmetric(vertical: 12),
-              child: Row(
-                children: [
-                  Text(
-                    w.listDeadline(sync.today),
-                    semanticsLabel: w.spokenDeadline,
-                    style: style(14, weight: semi, color: context.muted),
-                  ),
-                  const SizedBox(width: 16),
-                  Expanded(
-                    child: Text(w.title, style: style(16, weight: semi)),
-                  ),
-                  const Icon(Icons.chevron_right, size: 18),
-                ],
-              ),
-            ),
-          if (context.wide) const Divider(indent: 44),
+      else ...[
+        if (due.isEmpty)
+          emptyNote(
+            context,
+            sync.tasks == null ||
+                    sync.book == null ||
+                    sync.catalog.any((c) => c.homeworks == null)
+                ? '作业数据不完整，暂未查到当天截止的任务'
+                : '当天没有截止的任务',
+          )
+        else
+          ...tasks(due),
+      ],
+    ];
+    final more = <Widget>[
+      if (sync.tasks != null || sync.book != null) ...[
+        if (wide) ...[
+          const SizedBox(height: 16),
+          lineTabs(
+            context,
+            const ['未处理', '已处理'],
+            processed ? 1 : 0,
+            (i) => current
+                ? prefs.setHomeProcessed(i == 1)
+                : controller.setProcessed(i == 1),
+            smallTabs: context.pageWidth < 1100,
+          ),
+          const Divider(),
         ],
-      if (later.isNotEmpty &&
-          (context.wide || later.first.day! - sync.today <= 3)) ...[
-        SizedBox(height: context.wide ? 40 : 12),
+        if (upcomingWork.isNotEmpty) ...[
+          heading(current ? '接下来' : '当天课程的后续作业与测验'),
+          ...tasks(allWork ? upcomingWork : upcomingWork.take(limit)),
+          if (upcomingWork.length > limit)
+            actionLink(
+              context,
+              allWork ? '收起' : '再看 ${upcomingWork.length - limit} 项',
+              controller.toggleWork,
+              arrow: false,
+            ),
+        ],
+        if (wide && upcomingWork.isEmpty)
+          emptyNote(context, processed ? '没有已处理的后续任务' : '暂无其他待办'),
+      ],
+      if (later.isNotEmpty && (wide || later.first.day! - sync.today <= 3)) ...[
+        SizedBox(height: wide ? 26 : 12),
         sectionHeading(
           '近期考试',
-          size: context.wide ? 23 : 18,
+          size: wide ? 21 : 18,
           action: actionLink(context, '考试安排', onExams),
         ),
-        for (final r in later.take(context.wide ? 2 : 1))
+        for (final r in later.take(wide ? 2 : 1))
           summaryTile(
             context,
             Text(dayName(r.day!), style: style(15, weight: semi)),
@@ -207,21 +313,23 @@ class TodayPage extends StatelessWidget {
     ];
     Widget pane(List<Widget> items) => PaneList(
       primary: false,
-      padding: EdgeInsets.fromLTRB(context.inset, 4, context.inset, 20),
+      padding: EdgeInsets.fromLTRB(context.inset, 4, context.inset, 24),
       children: items,
     );
-    return WeekSwipe(
-      sync: sync,
-      controller: controller,
-      child: context.wide
-          ? Row(
-              children: [
-                Expanded(flex: 59, child: pane(main)),
-                const VerticalDivider(width: 1),
-                Expanded(flex: 41, child: pane(other)),
-              ],
-            )
-          : pane([...main, ...other]),
-    );
+    return wide
+        ? Row(
+            children: [
+              Expanded(flex: 55, child: pane([...main, ...schedule])),
+              const VerticalDivider(width: 1),
+              Expanded(flex: 45, child: pane([...deadlines, ...more])),
+            ],
+          )
+        : pane([
+            ...main,
+            if (deadlinesFirst) ...deadlines,
+            ...schedule,
+            if (!deadlinesFirst) ...deadlines,
+            ...more,
+          ]);
   }
 }

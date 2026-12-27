@@ -10,7 +10,7 @@ enum SessionResult { restored, saved, empty, unavailable }
 enum CampusPart {
   timetable('学期课表', CampusSite.academic),
   exams('考试安排', CampusSite.academic),
-  audit('学业进度', CampusSite.academic),
+  audit('学分进度', CampusSite.academic),
   tasks('畅课待办', CampusSite.lms),
   courses('本学期课程', CampusSite.lms);
 
@@ -26,6 +26,8 @@ enum SyncIssue implements Exception {
   student('未能确认唯一的本科学生身份'),
   cancelled('已取消登录'),
   timeout('等待超时，请重试'),
+  wrongDay('学校返回了其他日期，请换一天重试'),
+  stale('列表已变动，请重新查询'),
   network('暂时无法连接，请检查网络'),
   rateLimited('学校系统限制访问频率，请稍后再试'),
   unavailable('无法打开学校页面，请检查系统 WebView'),

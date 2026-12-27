@@ -1,7 +1,7 @@
-import 'package:cuc_page/core/format.dart';
 import 'package:cuc_page/core/time/calendar.dart' hide origin;
 import 'package:cuc_page/features/schedule/application/day_selection.dart';
 import 'package:cuc_page/features/schedule/application/schedule_controller.dart';
+import 'package:cuc_page/features/schedule/application/week_summary.dart';
 import 'package:cuc_page/features/schedule/domain/account_week.dart';
 import 'package:cuc_page/features/schedule/presentation/date_marker.dart';
 import 'package:cuc_page/shared/campus_data.dart';
@@ -67,18 +67,21 @@ class WeekStrip extends StatelessWidget {
     required this.week,
     required this.controller,
     this.arrows = false,
+    this.day,
   });
   final CampusData sync;
   final AccountWeek week;
   final DaySelection controller;
   final bool arrows;
+  final int? day;
   @override
   Widget build(BuildContext context) {
-    final selected = controller.activeDay(sync);
+    final selected = day ?? controller.activeDay(sync);
+    final summary = WeekSummary(sync, week);
     return Padding(
       padding: EdgeInsets.only(
-        bottom: context.wide ? 26 : 19,
-        top: context.wide ? 5 : 10,
+        bottom: context.wide ? 16 : 9,
+        top: context.wide ? 5 : 4,
       ),
       child: Row(
         children: [
@@ -97,7 +100,7 @@ class WeekStrip extends StatelessWidget {
                 selected: d == selected,
                 child: Tap(
                   onTap: () => controller.selectDay(sync, d),
-                  tip: fullDay(d),
+                  tip: summary.label(d),
                   child: Column(
                     children: [
                       Text(
@@ -110,7 +113,7 @@ class WeekStrip extends StatelessWidget {
                           weight: semi,
                         ),
                       ),
-                      const SizedBox(height: 5),
+                      const SizedBox(height: 3),
                       DateMarker(
                         day: d,
                         selected: selected,
@@ -122,6 +125,7 @@ class WeekStrip extends StatelessWidget {
                             : 34,
                         fontSize: context.wide ? 18 : 16,
                       ),
+                      DayMarks(summary: summary, day: d),
                     ],
                   ),
                 ),
@@ -142,35 +146,77 @@ class WeekStrip extends StatelessWidget {
   }
 }
 
-class WeekSwipe extends StatelessWidget {
-  const WeekSwipe({
-    super.key,
-    required this.child,
-    required this.controller,
-    required this.sync,
-  });
-  final Widget child;
-  final DaySelection controller;
-  final CampusData sync;
+class DayMarks extends StatelessWidget {
+  const DayMarks({super.key, required this.summary, required this.day});
+  final WeekSummary summary;
+  final int day;
   @override
-  Widget build(BuildContext context) => GestureDetector(
-    behavior: HitTestBehavior.translucent,
-    onHorizontalDragEnd: (e) {
-      final speed = e.primaryVelocity ?? 0;
-      if (speed.abs() > 100) controller.shift(sync, speed < 0 ? 7 : -7);
-    },
-    child: child,
-  );
+  Widget build(BuildContext context) {
+    final (lessons, deadlines, exams) = summary.counts(day);
+    return SizedBox(
+      height: 11,
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          if (lessons > 0)
+            Container(
+              height: 3,
+              width: 5 + lessons.clamp(1, 4) * 3.0,
+              decoration: BoxDecoration(
+                color: context.colorOf(0),
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+          if (deadlines > 0 || exams > 0)
+            Padding(
+              padding: EdgeInsets.only(left: lessons > 0 ? 3 : 0),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: context.c.primary,
+                ),
+                child: const SizedBox.square(dimension: 5),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 }
 
 class ScheduleTabs extends StatelessWidget {
   const ScheduleTabs(this.controller, {super.key});
   final ScheduleController controller;
   @override
-  Widget build(BuildContext context) => lineTabs(
-    context,
-    const ['课表', '考试'],
-    controller.exams ? 1 : 0,
-    (v) => controller.setExams(v == 1),
-  );
+  Widget build(BuildContext context) {
+    if (context.wide) {
+      return lineTabs(
+        context,
+        const ['周课表', '考试'],
+        controller.exams ? 1 : 0,
+        (v) => controller.setExams(v == 1),
+      );
+    }
+    final prefs = context.preferences;
+    final weekly = controller.weekView(prefs.weekView);
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      child: lineTabs(
+        context,
+        const ['日课表', '周课表', '考试'],
+        controller.exams
+            ? 2
+            : weekly
+            ? 1
+            : 0,
+        (v) {
+          if (v != 2) {
+            controller.setWeekView(v == 1);
+            prefs.setWeekView(v == 1);
+          }
+          controller.setExams(v == 2);
+        },
+      ),
+    );
+  }
 }

@@ -30,10 +30,10 @@ void main() {
     (t) async {
       const size = Size(412, 876);
       await showApp(t, size);
-      await tap(t, '任务');
+      await tap(t, '作业');
       await search(t, '2111030295');
-      await press(t, find.text('2111030295-操作系统[01]').first);
-      final button = find.text('查看本课任务');
+      await press(t, find.text('操作系统[01]').first);
+      final button = find.text('本课作业与测验');
       await t.ensureVisible(button);
       await t.pumpAndSettle();
       await t.tapAt(Offset(size.width / 2, t.getCenter(button).dy));
@@ -51,12 +51,13 @@ void main() {
     (t) async {
       await showApp(t, const Size(1280, 900));
       await tap(t, '学业');
+      await tap(t, '学分进度');
       await tap(t, '专业教育类');
       await press(t, find.byTooltip('搜索课程组'));
       await t.enterText(find.byType(TextField), '专业核心');
       await t.pumpAndSettle();
-      await tap(t, '本学期课程');
-      await tap(t, '学业进度');
+      await tap(t, '我的课程');
+      await tap(t, '学分进度');
       expect(find.text('专业核心'), findsOneWidget);
       await press(t, find.byTooltip('关闭检索'));
       expect(find.text('专业核心课程组'), findsOneWidget);
@@ -69,16 +70,16 @@ void main() {
       t,
     ) async {
       await showApp(t, size);
-      await tap(t, '日程');
+      await tap(t, '课表');
       await press(t, find.byTooltip('下一周'));
       expect(find.text('第12周'), findsOneWidget);
       await tap(t, '计算机网络[04]');
       await tap(t, '查看课程');
-      await tap(t, '查看本课任务');
+      await tap(t, '本课作业与测验');
       expect(find.text('网络实验报告'), findsWidgets);
       expect(find.text('分镜脚本'), findsNothing);
       await press(t, find.byTooltip('返回上一级'));
-      expect(find.text('查看本课任务'), findsOneWidget);
+      expect(find.text('本课作业与测验'), findsOneWidget);
       if (wide) {
         await t.sendKeyEvent(LogicalKeyboardKey.escape);
       } else {
@@ -94,11 +95,11 @@ void main() {
       'empty result with active filters recovers in one tap at $size',
       (t) async {
         await showApp(t, size);
-        await tap(t, '任务');
+        await tap(t, '作业');
         await tap(t, '全部课程');
-        await press(t, find.widgetWithText(ListTile, '2111010021-计算机网络[04]'));
+        await press(t, find.widgetWithText(ListTile, '计算机网络[04]'));
         expect(find.text('分镜脚本'), findsNothing);
-        await press(t, find.byTooltip('任务筛选'));
+        await press(t, find.byTooltip('作业筛选'));
         await press(t, find.text('测验').last);
         await tap(t, '应用筛选');
         expect(find.text('没有符合条件的任务'), findsOneWidget);

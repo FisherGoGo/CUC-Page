@@ -11,11 +11,13 @@ final class PendingTask {
     required this.due,
     required this.quiz,
     required this.locked,
+    required this.activityId,
   });
 
   final String key, courseId, courseName, title;
   final DateTime? due;
   final bool quiz, locked;
+  final String? activityId;
 
   factory PendingTask.fromJson(Json row) {
     final title = field(row['title']);
@@ -34,6 +36,11 @@ final class PendingTask {
       due: due,
       quiz: kind == 'exam',
       locked: row['is_locked'] != false,
+      activityId:
+          (kind == 'homework' || kind == 'exam') &&
+              RegExp(r'^[1-9]\d{0,19}$').hasMatch(id)
+          ? id
+          : null,
     );
   }
 }

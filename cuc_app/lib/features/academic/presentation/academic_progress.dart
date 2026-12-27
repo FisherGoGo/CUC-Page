@@ -24,6 +24,11 @@ class _AcademicProgressState extends State<AcademicProgress> {
   GroupExplorer get groups => widget.groups;
   AuditSnapshot get data => groups.data;
   bool get incomplete => groups.incomplete;
+  void _filterIncomplete(bool value) {
+    setState(() => groups.incomplete = value);
+    context.preferences.setIncompleteOnly(value);
+  }
+
   bool get searching => groups.searching;
   bool get wide => context.wide;
   double widthForMetrics(BuildContext context) =>
@@ -179,13 +184,13 @@ class _AcademicProgressState extends State<AcademicProgress> {
             ),
             const SizedBox(height: 20, child: VerticalDivider(width: 20)),
             Tap(
-              onTap: () => setState(() => groups.incomplete = !incomplete),
+              onTap: () => _filterIncomplete(!incomplete),
               child: small('仅未达标', context, size: wide ? 16 : 13),
             ),
             Switch.adaptive(
               inactiveTrackColor: context.c.outlineVariant,
               value: incomplete,
-              onChanged: (v) => setState(() => groups.incomplete = v),
+              onChanged: _filterIncomplete,
             ),
           ],
         ),

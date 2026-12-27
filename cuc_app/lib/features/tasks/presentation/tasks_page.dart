@@ -26,7 +26,7 @@ class TasksPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (sync.tasks == null && sync.book == null) {
-      return EmptyPane(sync.busy ? '正在同步任务' : '任务尚未同步', onDetails: onAccount);
+      return EmptyPane(sync.busy ? '正在同步作业' : '作业尚未同步', onDetails: onAccount);
     }
     final filterCourse = controller.courseId;
     final status = controller.status;
@@ -42,7 +42,11 @@ class TasksPage extends StatelessWidget {
     }
 
     Future<void> filters() async {
-      final filter = await chooseTaskFilter(context, controller.filter);
+      final filter = await chooseTaskFilter(
+        context,
+        controller.filter,
+        remember: controller.remembersFilters,
+      );
       if (context.mounted && filter != null) controller.apply(filter);
     }
 
@@ -60,7 +64,7 @@ class TasksPage extends StatelessWidget {
       status.index,
       (i) => controller.setStatus(TaskStatus.values[i]),
       smallTabs:
-          (context.wide && context.pageWidth < 1100) || context.pageWidth < 370,
+          (context.wide && context.pageWidth < 1250) || context.pageWidth < 500,
     );
     final course =
         sync.catalog.where((c) => c.id == filterCourse).firstOrNull?.name ??
@@ -83,68 +87,92 @@ class TasksPage extends StatelessWidget {
             ),
           ),
           const Icon(Icons.keyboard_arrow_down, size: 19),
+          if (!controller.filtered &&
+              list.isNotEmpty &&
+              MediaQuery.textScalerOf(context).scale(14) <= 17)
+            small('${list.length} 项', context, size: context.wide ? 14 : 13),
         ],
       ),
     );
     final funnel = Tool(
       Icons.tune_rounded,
-      '任务筛选',
+      '作业筛选',
       filters,
       box: 44,
       color: flagged ? context.c.primary : context.muted,
     );
     final stacked = !context.wide || context.pageWidth < 1220;
     final entries = <Widget>[
-      if (sync.tasks == null ||
-          sync.book == null ||
-          sync.issues[CampusPart.courses] != null)
+      if (status == TaskStatus.pending && sync.tasks == null)
+        noticeLine(context, '畅课待办尚未同步，点此查看同步状态', onAccount)
+      else if (sync.issues[CampusPart.tasks] != null ||
+          status != TaskStatus.pending &&
+              (sync.tasks == null ||
+                  sync.book == null ||
+                  sync.issues[CampusPart.courses] != null))
         emptyNote(context, '部分任务尚未同步，当前显示可用记录。'),
       for (final group in grouped.entries) ...[
-        Padding(
-          padding: EdgeInsets.fromLTRB(
-            5,
-            context.wide ? 23 : 10,
-            0,
-            context.wide ? 8 : 5,
-          ),
-          child: Row(
-            children: [
-              Text(
-                group.key,
-                style: style(context.wide ? 21 : 17, weight: bold),
-              ),
-              if (['今天', '明天'].contains(group.key)) ...[
-                gap,
-                small(
-                  dayName(group.value.first.day!),
-                  context,
-                  size: context.wide ? 15 : 13,
+        if (controller.dueDay == null) ...[
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+              5,
+              context.wide ? 23 : 10,
+              0,
+              context.wide ? 8 : 5,
+            ),
+            child: Row(
+              children: [
+                Text(
+                  group.key,
+                  style: style(context.wide ? 21 : 17, weight: bold),
                 ),
+                if (['今天', '明天'].contains(group.key)) ...[
+                  gap,
+                  small(
+                    dayName(group.value.first.day!),
+                    context,
+                    size: context.wide ? 15 : 13,
+                  ),
+                ],
               ],
-            ],
+            ),
           ),
-        ),
-        const Divider(),
+          const Divider(),
+        ],
         for (final w in group.value) ...[
           TaskRow(
             sync: sync,
             item: w,
             onOpen: open,
             selected: selected?.key == w.key,
+            showPending: status == TaskStatus.all || status == TaskStatus.open,
           ),
           if (w != group.value.last) const Divider(indent: 44),
         ],
       ],
-      if (list.isEmpty)
+      if (list.isEmpty && !(status == TaskStatus.pending && sync.tasks == null))
         emptyNote(
           context,
           controller.filtered
               ? '没有符合条件的任务'
               : switch (status) {
+                  TaskStatus.pending => '畅课目前没有列出待办',
                   TaskStatus.open => '暂无未关闭的任务',
                   TaskStatus.closed => '暂无已关闭的任务',
                   TaskStatus.all => '暂无任务记录',
                 },
+        ),
+      if (list.isEmpty &&
+          status == TaskStatus.pending &&
+          !controller.filtered &&
+          sync.book != null)
+        Align(
+          alignment: Alignment.centerLeft,
+          child: actionLink(
+            context,
+            '查看未关闭的任务',
+            () => controller.setStatus(TaskStatus.open),
+          ),
         ),
     ];
     return Row(
@@ -199,6 +227,8 @@ class TasksPage extends StatelessWidget {
                       Expanded(
                         child: small(
                           [
+                            if (controller.dueDay case final day?)
+                              '${dayName(day)}截止',
                             if (flagged) controller.filter.label,
                             '${list.length} 项',
                           ].join(' · '),
@@ -218,7 +248,12 @@ class TasksPage extends StatelessWidget {
                   ),
                 Expanded(
                   child: PaneList(
-                    key: ValueKey((status, filterCourse, controller.filter)),
+                    key: ValueKey((
+                      status,
+                      filterCourse,
+                      controller.dueDay,
+                      controller.filter,
+                    )),
                     padding: const EdgeInsets.only(bottom: 24),
                     children: entries,
                   ),
@@ -236,7 +271,7 @@ class TasksPage extends StatelessWidget {
               padding: EdgeInsets.fromLTRB(24, 0, 24, 28),
               children: [
                 sectionHeading(
-                  '任务详情',
+                  selected.quiz ? '测验详情' : '作业详情',
                   action: Tool(Icons.close, '关闭', controller.closeDetail),
                 ),
                 const SizedBox(height: 24),

@@ -1,4 +1,4 @@
-import 'package:cuc_page/features/courses/presentation/course_name.dart';
+import 'package:cuc_page/core/format/course_title.dart';
 import 'package:cuc_page/features/schedule/domain/account_week.dart';
 import 'package:cuc_page/features/schedule/domain/lesson_label.dart';
 import 'package:cuc_page/features/schedule/presentation/lesson_detail.dart';
@@ -52,12 +52,11 @@ class LessonBlock extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            courseName(
-              context,
-              l.label,
-              phone ? 18 : 13,
-              color: text,
-              cell: !phone,
+            Text(
+              splitTitle(l.label).$2,
+              style: style(phone ? 18 : 14, color: text, weight: bold),
+              maxLines: phone ? null : 2,
+              overflow: phone ? null : TextOverflow.ellipsis,
             ),
             SizedBox(height: phone ? 10 : 4),
             if (phone)
@@ -69,18 +68,30 @@ class LessonBlock extends StatelessWidget {
                   Text(l.room, style: style(15, weight: semi)),
                   if (lessonChange(sync, l).isNotEmpty)
                     Text(
-                      lessonChange(sync, l).contains('教室') ? '教室变更' : '排课变动',
+                      changeLabel(sync, l),
                       style: style(13, color: context.c.primary, weight: semi),
                     ),
                 ],
               )
-            else
+            else ...[
               Text(
                 l.room,
-                style: style(13, color: text),
+                style: style(13, color: text, weight: semi),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
+              if (lessonChange(sync, l).isNotEmpty)
+                Text(
+                  changeLabel(sync, l),
+                  style: style(
+                    12,
+                    weight: semi,
+                    color: selected ? text : context.c.primary,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+            ],
           ],
         ),
       ),

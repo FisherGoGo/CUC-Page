@@ -28,6 +28,7 @@ final class ExamEntry {
   final DateTime? cachedAt;
   late final int? day = _day(dateLabel);
   late final int? start = _start(timeLabel);
+  late final int? end = _end(timeLabel, start);
   String get when => pending
       ? (cachedAt == null ? '等待教务安排' : '待排 · 上次记录')
       : joined([dateLabel, timeLabel]);
@@ -49,6 +50,16 @@ final class ExamEntry {
         .firstMatch(raw);
     if (match == null) return null;
     return int.parse(match[1]!) * 60 + int.parse(match[2]!);
+  }
+
+  static int? _end(String raw, int? begin) {
+    if (begin == null) return null;
+    final span = RegExp(
+      r'[0-9]:[0-5]\d\s*[-–—~～至]\s*([01]?\d|2[0-3]):([0-5]\d)(?!\d)',
+    ).firstMatch(raw.replaceAll('：', ':'));
+    if (span == null) return null;
+    final value = int.parse(span[1]!) * 60 + int.parse(span[2]!);
+    return value > begin ? value : null;
   }
 
   static int _compare(ExamEntry a, ExamEntry b) {

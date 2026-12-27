@@ -4,12 +4,17 @@ import 'dart:convert';
 import 'package:cuc_page/app/campus_app.dart';
 import 'package:cuc_page/app/sync/campus_sync.dart';
 import 'package:cuc_page/core/platform/campus_bridge.dart';
+import 'package:cuc_page/core/platform/reader_requests.dart';
 import 'package:cuc_page/core/platform/web_campus_bridge.dart';
 import 'package:cuc_page/core/storage/app_preferences.dart';
 import 'package:cuc_page/core/time/calendar.dart';
+import 'package:cuc_page/features/tasks/presentation/task_detail.dart';
+import 'package:cuc_page/shared/campus_data.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' show SizedBox;
 import 'package:flutter_test/flutter_test.dart';
+
+import 'navigation_test.dart' show tap;
 
 class _Bridge implements CampusBridge {
   String? cache;
@@ -118,6 +123,53 @@ class _Bridge implements CampusBridge {
   void cancel() {}
   @override
   Future<void> hide() async {}
+
+  Json? detail;
+  Json? announcements, progress;
+  Json? serviceResult;
+  SyncIssue? serviceIssue;
+  @override
+  Future<Json> lookup(ServiceQuery query) async {
+    order.add('lookup-${query.service.name}-${query.options['part']}');
+    if (serviceIssue case final issue?) throw issue;
+    if (deferred != null) return deferred!.future;
+    return serviceResult!;
+  }
+
+  @override
+  Future<void> openService(SchoolService service, {String? labId}) async {
+    order.add('open-${service.name}-$labId');
+  }
+
+  @override
+  Future<Json> bulletins({required bool platform, required int page}) async {
+    order.add('bulletins-$platform-$page');
+    if (deferred != null) return deferred!.future;
+    return announcements!;
+  }
+
+  @override
+  Future<Json> learning(String courseId) async {
+    order.add('learning-$courseId');
+    if (deferred != null) return deferred!.future;
+    return progress!;
+  }
+
+  @override
+  Future<Json> taskDetail(
+    String courseId,
+    String id, {
+    required bool quiz,
+  }) async {
+    order.add('detail-$courseId-$id-$quiz');
+    if (deferred != null) return deferred!.future;
+    return detail!;
+  }
+
+  @override
+  Future<void> openActivity(String courseId, String activityId) async {
+    order.add('open-$courseId-$activityId');
+  }
 }
 
 void main() {
@@ -129,6 +181,342 @@ void main() {
     sync = CampusSync(bridge: api);
   });
   tearDown(() => sync.dispose());
+
+  group('on-demand LMS lookup', () {
+    const task = <String, dynamic>{
+      'course_id': 4,
+      'id': 52,
+      'type': 'homework',
+      'title': '实验报告',
+      'end_time': '2027-01-03T20:00:00+08:00',
+      'is_locked': false,
+    };
+    const detail = <String, dynamic>{
+      'description': '更新后的要求',
+      'submit_by_group': true,
+      'user_submit_count': 0,
+      'submit_times': '3',
+      'deadline': '2027-01-03T12:00:00Z',
+      'uploads': [
+        {'id': 11, 'name': '模板.docx', 'allow_download': false},
+      ],
+    };
+    setUp(() async {
+      api.data[CampusPart.tasks] = {
+        'courseTasks': [
+          task,
+          {...task, 'id': 54, 'title': '受限作业', 'is_locked': true},
+          {...task, 'title': '复习测验', 'type': 'exam', 'id': 55},
+        ],
+      };
+      api.data[CampusPart.courses] = {
+        'schema': 'cuc-courses/1',
+        'courses': [
+          {
+            'id': 4,
+            'name': '课程',
+            'resources': [
+              {'id': 2, 'name': '课程讲义.pdf', 'activity_id': 73},
+            ],
+            'homeworks': [
+              {'id': 56, 'title': '已关闭作业', 'is_closed': true},
+            ],
+          },
+        ],
+      };
+      api.detail = {'task': task, 'detail': detail};
+      await sync.refresh();
+      expect(
+        api.order.where(
+          (x) =>
+              RegExp('^(detail|lookup|open|bulletins|learning)-').hasMatch(x),
+        ),
+        isEmpty,
+      );
+      api.order.clear();
+    });
+
+    test('only an explicit visit reads a service, results never replace the schedule cache', () async {
+      final saved = api.cache;
+      expect(saved, isNotNull);
+      api.serviceResult = {'cents': 12345, 'status': '正常'};
+      expect((await sync.balance()).cents, 12345);
+      await sync.openService(SchoolService.grades);
+      expect(api.order, ['lookup-card-balance', 'open-grades-null']);
+      expect(api.cache, saved);
+      api.serviceResult = {'cents': '12345'};
+      await expectLater(sync.balance(), throwsA(SyncIssue.incomplete));
+      expect(api.cache, saved);
+      expect(sync.busy, isFalse);
+    });
+
+    test('a service rate limit is local to that service, including its other operations', () async {
+      api.serviceIssue = SyncIssue.rateLimited;
+      await expectLater(sync.balance(), throwsA(SyncIssue.rateLimited));
+      api.serviceIssue = null;
+      await expectLater(sync.transactions(), throwsA(SyncIssue.rateLimited));
+      api.serviceResult = {'labs': [], 'more': false};
+      expect((await sync.labs('机房')).items, isEmpty);
+      expect(api.order, ['lookup-card-balance', 'lookup-labs-labs']);
+      await expectLater(sync.labs('x' * 61), throwsA(SyncIssue.stale));
+      expect(api.order, hasLength(2));
+    });
+
+    test('sign-out cancels a late balance and no other lookup can steal the WebView', () async {
+      api.deferred = Completer<Json>();
+      final reading = sync.balance();
+      expect(sync.busy, isTrue);
+      await expectLater(sync.transactions(), throwsA(SyncIssue.unavailable));
+      await sync.signOut();
+      api.deferred!.complete({'cents': 12345, 'status': '正常'});
+      await expectLater(reading, throwsA(SyncIssue.cancelled));
+      await expectLater(sync.balance(), throwsA(SyncIssue.unavailable));
+      expect(api.cache, isNull);
+      expect(sync.busy, isFalse);
+    });
+
+    test(
+      'LMS notices and learning stats require matching scope, page and course',
+      () async {
+        final saved = api.cache;
+        api.announcements = {
+          'page': 1,
+          'pages': 1,
+          'scope': 'term',
+          'bulletins': [
+            {
+              'id': 9,
+              'course_id': 4,
+              'course_name': '课程',
+              'title': '上课通知',
+              'content': '新教室',
+              'published': '2026-11-18T02:05:00Z',
+              'uploads': [],
+            },
+          ],
+        };
+        final notes = await sync.bulletins(platform: false, page: 1);
+        expect(notes.items.single.title, '上课通知');
+        expect(notes.items.single.courseId, '4');
+        await expectLater(
+          sync.bulletins(platform: true, page: 1),
+          throwsA(SyncIssue.incomplete),
+        );
+        await expectLater(
+          sync.bulletins(platform: false, page: 2),
+          throwsA(SyncIssue.incomplete),
+        );
+        await expectLater(
+          sync.bulletins(platform: false, page: 0),
+          throwsA(SyncIssue.unavailable),
+        );
+        final course = sync.catalog.single;
+        api.progress = {
+          'course_id': 4,
+          'percent': 72.5,
+          'activities': [
+            {'type': 'bulletin', 'completed': 2, 'total': 0},
+            {'type': 'homework', 'completed': 0, 'total': 0},
+          ],
+        };
+        final stats = await sync.learning(course);
+        expect(stats.percent, 72.5);
+        expect(stats.activities.single.completed, 2);
+        api.progress!['course_id'] = 8;
+        await expectLater(sync.learning(course), throwsA(SyncIssue.incomplete));
+        expect(api.cache, saved);
+        expect(api.order, contains('bulletins-false-1'));
+        expect(api.order, contains('learning-4'));
+        expect(api.order, isNot(contains('bulletins-false-0')));
+      },
+    );
+
+    test(
+      'only an explicit lookup can return personal counts and attachments',
+      () async {
+        final item = sync.work.singleWhere((w) => w.activityId == '52');
+        await sync.mark(item.key);
+        final saved = api.cache;
+        final record = await sync.checkTask(item);
+        expect(record.work.description, '更新后的要求');
+        expect(record.work.files.single.downloadable, isFalse);
+        expect(record.count, 0);
+        expect(record.limit, 3);
+        expect(sync.handled, contains(item.key));
+        expect(api.cache, saved);
+        expect(api.cache, isNot(contains('user_submit_count')));
+        expect(api.order.last, 'detail-4-52-false');
+        expect(sync.busy, isFalse);
+        final quiz = sync.work.singleWhere((w) => w.quiz);
+        api.detail = {
+          'task': {...task, 'title': '复习测验', 'type': 'exam', 'id': 55},
+          'detail': {
+            'start_time': '2027-01-03T09:30:00Z',
+            'user_submit_count': -1,
+          },
+        };
+        final test = await sync.checkTask(quiz);
+        expect(test.starts?.hour, 17);
+        expect(test.count, isNull);
+        expect(api.order.last, 'detail-4-55-true');
+        expect(
+          ReaderRequest.taskDetail('4', '55', quiz: true),
+          endsWith(
+            '({"client":true,"part":"detail","task":{"course_id":"4","id":"55","type":"exam"}})',
+          ),
+        );
+      },
+    );
+
+    testWidgets(
+      'personal counts require a tap and never decide group completion',
+      (t) async {
+        t.view.devicePixelRatio = 1;
+        t.view.physicalSize = const Size(390, 844);
+        addTearDown(t.view.resetPhysicalSize);
+        addTearDown(t.view.resetDevicePixelRatio);
+        final prefs = AppPreferences();
+        addTearDown(prefs.dispose);
+        await t.pumpWidget(CampusApp(model: prefs, sync: sync));
+        await t.pumpAndSettle();
+        await tap(t, '作业');
+        await tap(t, '实验报告');
+        expect(find.byType(TaskDetail), findsOneWidget);
+        expect(find.text('模板.docx', findRichText: true), findsNothing);
+        expect(api.order, isEmpty);
+        await tap(t, '核对畅课记录');
+        expect(api.order.last, 'detail-4-52-false');
+        expect(find.text('个人提交 0 次'), findsOneWidget);
+        expect(find.text('最多提交 3 次'), findsOneWidget);
+        expect(find.text('小组提交情况请在畅课确认。'), findsOneWidget);
+        expect(find.text('模板.docx', findRichText: true), findsOneWidget);
+        expect(find.text('未提交'), findsNothing);
+        expect(sync.handled, isEmpty);
+        await tap(t, '在畅课打开作业');
+        expect(api.order.last, 'open-4-52');
+        api.detail = {
+          'task': {...task, 'is_locked': true},
+          'detail': detail,
+        };
+        await tap(t, '重新核对');
+        expect(find.text('个人提交 0 次'), findsNothing);
+        expect(find.text('模板.docx', findRichText: true), findsNothing);
+        expect(find.text('在畅课打开作业'), findsNothing);
+        api.errors[CampusSite.lms] = SyncIssue.network;
+        await tap(t, '核对畅课记录');
+        expect(find.text('在畅课打开作业'), findsNothing);
+        expect(find.text('请同步后重新查看。'), findsOneWidget);
+        api.errors.clear();
+        api.detail = {'task': task, 'detail': detail};
+        await tap(t, '核对畅课记录');
+        expect(find.text('在畅课打开作业'), findsOneWidget);
+        expect(find.text('模板.docx', findRichText: true), findsOneWidget);
+        await t.pumpWidget(const SizedBox());
+      },
+    );
+
+    test('a mismatched title, deadline, lock or superseded row cannot reveal details', () async {
+      final w = sync.work.singleWhere((w) => w.activityId == '52');
+      for (final change in [
+        {'title': '已变更'},
+        {'id': 99},
+        {'course_id': 3},
+        {'is_locked': true},
+        {'end_time': '2027-01-03T20:01:00+08:00'},
+      ]) {
+        api.detail = {
+          'task': {...task, ...change},
+          'detail': detail,
+        };
+        await expectLater(sync.checkTask(w), throwsA(SyncIssue.incomplete));
+        expect(sync.busy, isFalse);
+      }
+      for (final change in [
+        {'restricted': true},
+        {'deadline': '2026-04-04T15:00:00Z'},
+      ]) {
+        api.detail = {
+          'task': task,
+          'detail': {...detail, ...change},
+        };
+        await expectLater(sync.checkTask(w), throwsA(SyncIssue.incomplete));
+      }
+      await sync.refresh(only: CampusSite.lms);
+      api.order.clear();
+      for (final row in [
+        w,
+        ...sync.work.where((w) => w.locked || !w.pending),
+      ]) {
+        await expectLater(sync.checkTask(row), throwsA(SyncIssue.unavailable));
+      }
+      expect(api.order, isEmpty);
+    });
+
+    test(
+      'only catalog materials and visible homework can leave the app',
+      () async {
+        await sync.openActivity('4', '73');
+        await sync.openActivity('4', '52');
+        for (final id in ['54', '55', '777']) {
+          await expectLater(
+            sync.openActivity('4', id),
+            throwsA(SyncIssue.permission),
+          );
+        }
+        await expectLater(
+          sync.openActivity('6', '73'),
+          throwsA(SyncIssue.permission),
+        );
+        for (final id in ['', '0', '04', '1/2', '1?x', '9' * 21]) {
+          await expectLater(
+            sync.openActivity(id, '73'),
+            throwsA(SyncIssue.unavailable),
+          );
+          await expectLater(
+            sync.openActivity('4', id),
+            throwsA(SyncIssue.unavailable),
+          );
+        }
+        expect(api.order, ['open-4-73', 'open-4-52']);
+        await sync.signOut();
+        await expectLater(
+          sync.openActivity('4', '52'),
+          throwsA(SyncIssue.unavailable),
+        );
+      },
+    );
+
+    test(
+      'logout cancels the lookup and a second lookup cannot overlap',
+      () async {
+        final w = sync.work.singleWhere((w) => w.activityId == '52');
+        api.deferred = Completer<Json>();
+        final result = sync.checkTask(w);
+        await Future<void>.delayed(Duration.zero);
+        expect(api.order.last, 'detail-4-52-false');
+        await expectLater(sync.checkTask(w), throwsA(SyncIssue.unavailable));
+        await sync.signOut();
+        api.deferred!.complete(api.detail!);
+        await expectLater(result, throwsA(SyncIssue.cancelled));
+        expect(sync.hasData, isFalse);
+        expect(api.cache, isNull);
+        expect(sync.busy, isFalse);
+      },
+    );
+
+    test('a rate limit pauses lookups and keeps the last snapshot', () async {
+      final w = sync.work.singleWhere((w) => w.activityId == '52');
+      final saved = api.cache;
+      api.errors[CampusSite.lms] = SyncIssue.rateLimited;
+      await expectLater(sync.checkTask(w), throwsA(SyncIssue.rateLimited));
+      final before = api.connections.length;
+      api.errors.clear();
+      await expectLater(sync.checkTask(w), throwsA(SyncIssue.rateLimited));
+      expect(api.connections, hasLength(before));
+      expect(sync.busy, isFalse);
+      expect(api.cache, saved);
+    });
+  });
 
   test(
     'a failed refresh never drops the most recent queued local mark',
@@ -778,6 +1166,86 @@ void main() {
       );
     },
   );
+  test('service landing and nested routes use fixed origins, no visible navigation, no card document left behind', () async {
+    const ch = MethodChannel('cn.cuchelper/test');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final bridge = WebCampusBridge(channel: ch);
+    final opened = <String>[];
+    var wiped = 0, executions = 0;
+    var current = SchoolService.card;
+    messenger.setMockMethodCallHandler(ch, (call) async {
+      final args = call.arguments;
+      switch (call.method) {
+        case 'navigate':
+          expect(args['visible'], false);
+          opened.add(args['url'] as String);
+          return null;
+        case 'state':
+          return {'ready': true, 'origin': current.origin};
+        case 'eval':
+          expect(args['origin'], current.origin);
+          final script = args['script'] as String;
+          if (script.contains('Object.defineProperty')) {
+            executions++;
+            return 'true';
+          }
+          if (script.contains('replaceChildren')) {
+            wiped++;
+            return 'true';
+          }
+          return '{"value":{"ok":true}}';
+        default:
+          fail('Unexpected channel call ${call.method}');
+      }
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(ch, null));
+    expect(await bridge.lookup(ServiceQuery.transactions()), {'ok': true});
+    expect(opened, [
+      current.portalUrl,
+      '${current.origin}/servicehall/ykt/query?code=5',
+    ]);
+    expect(wiped, 1);
+    await expectLater(
+      bridge.lookup(ServiceQuery.labs('', 5)),
+      throwsA(SyncIssue.stale),
+    );
+    expect(executions, 1);
+    current = SchoolService.labs;
+    opened.clear();
+    await bridge.lookup(ServiceQuery.labs('录音', 0));
+    await bridge.lookup(ServiceQuery.labs('录音', 5));
+    expect(opened, [
+      current.portalUrl,
+      '${current.origin}/App/model/LabOpen/lablist.html',
+    ]);
+    expect(executions, 3);
+    expect(wiped, 1);
+  });
+
+  test(
+    'failed portal navigation never executes a reader on another origin',
+    () async {
+      const ch = MethodChannel('cn.cuchelper/test');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final bridge = WebCampusBridge(channel: ch);
+      final methods = <String>[];
+      messenger.setMockMethodCallHandler(ch, (call) async {
+        methods.add(call.method);
+        return call.method == 'state'
+            ? {'failed': true, 'origin': CampusSite.lms.origin}
+            : null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(ch, null));
+      await expectLater(
+        bridge.lookup(ServiceQuery.rooms('2026-12-29')),
+        throwsA(SyncIssue.network),
+      );
+      expect(methods, ['navigate', 'state']);
+    },
+  );
+
   for (final part in [CampusPart.exams, CampusPart.audit]) {
     test('wait for delayed module initialization for ${part.name}', () async {
       const ch = MethodChannel('cn.cuchelper/test');

@@ -8,12 +8,16 @@ import 'package:cuc_page/core/time/calendar.dart' hide origin;
 import 'package:cuc_page/features/academic/application/study_controller.dart';
 import 'package:cuc_page/features/academic/presentation/group_details.dart';
 import 'package:cuc_page/features/academic/presentation/study_page.dart';
+import 'package:cuc_page/features/courses/presentation/course_files.dart';
 import 'package:cuc_page/features/exams/presentation/exam_list.dart';
 import 'package:cuc_page/features/schedule/application/schedule_controller.dart';
 import 'package:cuc_page/features/schedule/presentation/lesson_detail.dart';
 import 'package:cuc_page/features/schedule/presentation/schedule_page.dart';
 import 'package:cuc_page/features/search/application/campus_search.dart';
 import 'package:cuc_page/features/search/presentation/search_panel.dart';
+import 'package:cuc_page/features/services/application/services_controller.dart';
+import 'package:cuc_page/features/services/presentation/school_link.dart';
+import 'package:cuc_page/features/services/presentation/services_page.dart';
 import 'package:cuc_page/features/tasks/application/task_controller.dart';
 import 'package:cuc_page/features/tasks/domain/assignment.dart';
 import 'package:cuc_page/features/tasks/presentation/task_detail.dart';
@@ -101,7 +105,7 @@ class _ShellBodyState extends State<_ShellBody> with WidgetsBindingObserver {
 
   void _switch(CampusSection section) {
     _navigation.requestFocus();
-    nav.select(section, sync.now);
+    nav.select(section, sync.now, preferences: context.preferences);
   }
 
   void _back() {
@@ -111,8 +115,16 @@ class _ShellBodyState extends State<_ShellBody> with WidgetsBindingObserver {
 
   void _course(String id) =>
       nav.open(StudyRoute(StudyController(courseId: id)));
-  void _tasks({String? courseId, Assignment? task}) => nav.open(
-    TasksRoute(TaskController(now: sync.now, courseId: courseId, task: task)),
+  void _tasks({String? courseId, Assignment? task, int? dueDay}) => nav.open(
+    TasksRoute(
+      TaskController(
+        now: sync.now,
+        courseId: courseId,
+        task: task,
+        dueDay: dueDay,
+        preferences: context.preferences,
+      ),
+    ),
   );
   void _task(Assignment item) {
     if (context.wide) {
@@ -122,6 +134,12 @@ class _ShellBodyState extends State<_ShellBody> with WidgetsBindingObserver {
     }
   }
 
+  void _rooms(int day, ({int start, int end}) gap) => nav.open(
+    ServicesRoute(
+      ServicesController(selected: SchoolService.rooms, day: day, gap: gap),
+    ),
+  );
+
   void _exams() => nav.open(ScheduleRoute(ScheduleController(exams: true)));
 
   Future<void> _search() async {
@@ -129,10 +147,18 @@ class _ShellBodyState extends State<_ShellBody> with WidgetsBindingObserver {
     if (!mounted || hit == null) return;
     _navigation.requestFocus();
     switch (hit) {
+      case ServiceHit(:final entry):
+        if (entry.external) {
+          await openSchool(context, sync, entry.service);
+        } else {
+          nav.open(ServicesRoute(ServicesController(selected: entry.service)));
+        }
       case TaskHit(:final task):
         _task(task);
       case CourseHit(:final course):
         _course(course.id);
+      case MaterialHit(:final course, :final file):
+        showMaterial(context, sync, course, file);
       case ExamHit(:final exam):
         showExam(context, exam);
       case GroupHit(:final data, :final node):
@@ -156,14 +182,16 @@ class _ShellBodyState extends State<_ShellBody> with WidgetsBindingObserver {
       sync: sync,
       controller: controller,
       onTask: _task,
-      onTasks: () => _tasks(),
+      onTasks: (day) => _tasks(dueDay: day),
+      onRooms: _rooms,
       onExams: _exams,
       onCourse: _course,
       onSchedule: (day) =>
-          nav.open(ScheduleRoute(ScheduleController(day: day))),
+          nav.open(ScheduleRoute(ScheduleController(day: day, weekView: true))),
     ),
     ScheduleRoute(:final controller) => SchedulePage(
       sync: sync,
+      onRooms: _rooms,
       controller: controller,
       onAccount: widget.onAccount,
       onCourse: _course,
@@ -178,8 +206,12 @@ class _ShellBodyState extends State<_ShellBody> with WidgetsBindingObserver {
       sync: sync,
       controller: controller,
       onAccount: widget.onAccount,
-      onSearch: _search,
       onTasks: (id) => _tasks(courseId: id),
+    ),
+    ServicesRoute(:final controller) => ServicesPage(
+      key: ObjectKey(controller),
+      data: sync,
+      controller: controller,
     ),
   };
 
@@ -251,7 +283,13 @@ class _ShellBodyState extends State<_ShellBody> with WidgetsBindingObserver {
                           syncStatus: sync.statusText,
                           onSearch: _search,
                           onAccount: widget.onAccount,
-                          onBack: nav.linked ? _back : null,
+                          onBack:
+                              nav.linked ||
+                                  (!context.wide &&
+                                      route is ServicesRoute &&
+                                      route.controller.selected != null)
+                              ? _back
+                              : null,
                         ),
                         if (sync.needsAttention && !sync.busy)
                           noticeLine(

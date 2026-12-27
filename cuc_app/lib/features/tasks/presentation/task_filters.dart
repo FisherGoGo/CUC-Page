@@ -1,3 +1,4 @@
+import 'package:cuc_page/core/format/course_title.dart';
 import 'package:cuc_page/features/tasks/application/task_controller.dart';
 import 'package:cuc_page/shared/campus_data.dart';
 import 'package:cuc_page/shared/theme/visual.dart';
@@ -22,7 +23,7 @@ Future<String?> chooseTaskCourse(
         for (final e in {'': '全部课程', ...entries}.entries)
           ListTile(
             selected: (filterCourse ?? '') == e.key,
-            title: Text(e.value),
+            title: Text(splitTitle(e.value).$2, semanticsLabel: e.value),
             onTap: () => Navigator.pop(context, e.key),
           ),
       ],
@@ -30,16 +31,20 @@ Future<String?> chooseTaskCourse(
   );
 }
 
-Future<TaskFilter?> chooseTaskFilter(BuildContext context, TaskFilter filter) {
+Future<TaskFilter?> chooseTaskFilter(
+  BuildContext context,
+  TaskFilter filter, {
+  required bool remember,
+}) {
   var handled = filter.completion, type = filter.type, desc = filter.reverseDue;
   return panel<TaskFilter>(
     context,
-    '任务筛选',
+    '作业筛选',
     StatefulBuilder(
       builder: (ctx, set) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Text('任务类型'),
+          const Text('类型'),
           gap,
           Choose(
             [for (final t in TaskType.values) t.label],
@@ -65,7 +70,14 @@ Future<TaskFilter?> chooseTaskFilter(BuildContext context, TaskFilter filter) {
             (v) => set(() => desc = v == 1),
             stretched: true,
           ),
-          const SizedBox(height: 20),
+          const SizedBox(height: 16),
+          Text(
+            remember
+                ? '待办来自畅课，未关闭包含仍开放的任务。本机会记住状态、筛选和排序，课程选择仅本次有效。'
+                : '本次筛选不会改变「作业」页的偏好。',
+            style: style(13, color: ctx.muted),
+          ),
+          const SizedBox(height: 14),
           Row(
             children: [
               TextButton(

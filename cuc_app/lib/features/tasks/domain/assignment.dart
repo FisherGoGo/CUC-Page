@@ -13,13 +13,19 @@ class Assignment {
     required this.closed,
     required this.locked,
     this.quiz = false,
+    this.pending = false,
+    this.activityId,
+    this.files = const [],
+    this.filesUnavailable = false,
     this.description = '',
     this.group,
   });
   final String key, courseId, course, title, description;
   final DateTime? due;
   final bool? closed, group;
-  final bool locked, quiz;
+  final bool locked, quiz, pending, filesUnavailable;
+  final String? activityId;
+  final List<LmsFile> files;
   int? get day => due == null ? null : dayIndex(due!);
   String get kind => quiz ? '测验' : '作业';
   String deadline(int today) =>
@@ -46,6 +52,9 @@ List<Assignment> assignments(CourseBook? book, List<PendingTask>? pending) {
         closed: h.closed,
         locked: h.restricted,
         description: h.restricted ? '' : h.description,
+        activityId: h.id,
+        files: h.restricted ? const [] : h.files,
+        filesUnavailable: !h.restricted && h.filesUnavailable,
         group: h.byGroup,
       );
     }
@@ -67,6 +76,10 @@ List<Assignment> assignments(CourseBook? book, List<PendingTask>? pending) {
       due: due,
       closed: same ? old.closed : null,
       locked: locked,
+      pending: true,
+      activityId: r.activityId,
+      files: same && !locked ? old.files : const [],
+      filesUnavailable: same && !locked && old.filesUnavailable,
       quiz: r.quiz,
       description: same && !locked ? old.description : '',
       group: same && !locked ? old.group : null,

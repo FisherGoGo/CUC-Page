@@ -10,10 +10,12 @@ param(
     [string]$Studio = ($env:ANDROID_STUDIO_HOME ?? "$env:ProgramFiles\Android\Android Studio"),
     [string]$Flutter = (Split-Path -Parent (Split-Path -Parent (Get-Command flutter.bat).Source)),
     [string]$Cache = ($env:GRADLE_USER_HOME ?? "$env:USERPROFILE\.gradle"),
-    [switch]$SmokeTest
+    [switch]$SmokeTest,
+    [switch]$Local
 )
 $ErrorActionPreference = 'Stop'
-if (-not $env:CUC_ANDROID_STORE_PASSWORD) { throw 'Set CUC_ANDROID_STORE_PASSWORD for local signing.' }
+$Local = $Local -or $SmokeTest
+& "$PSScriptRoot\sign-android.ps1" -Action Check -Studio $Studio -Local:$Local
 $root = Split-Path -Parent $PSScriptRoot
 $src = "$root\android\app\src\main"
 $tools = "$Sdk\build-tools\36.0.0"
@@ -29,7 +31,10 @@ if ((Get-FileHash -LiteralPath $webkit -Algorithm SHA256).Hash -ne
 }
 $engine = (Get-Content -LiteralPath "$Flutter\bin\cache\engine.stamp" -Raw).Trim()
 $abis = [ordered]@{'android-arm'='armeabi-v7a'; 'android-arm64'='arm64-v8a'; 'android-x64'='x86_64'}
-$app = 'cn.cuchelper.cuc_helper'
+$gradle = Get-Content -Raw -LiteralPath "$root\android\app\build.gradle.kts"
+if ($gradle -notmatch '(?m)^\s*applicationId\s*=\s*"([a-z0-9._]+)"') { throw 'Missing applicationId' }
+$app = $Matches[1]
+if ($Local) { $app += '.local' }
 $out = "$root\build\offline-android\$([guid]::NewGuid().ToString('N'))"
 foreach ($dir in 'classes','assets','libs','lib','java','res','dex') {
     New-Item -ItemType Directory -Force -Path "$out\$dir" | Out-Null
@@ -172,15 +177,15 @@ try {
     } finally { $archive.Dispose() }
     Invoke-AndroidTool "$tools\zipalign.exe" @('-P','16','4','base.apk','aligned.apk')
     # Keep signing secrets out of the repository, command line and build logs.
-    & "$PSScriptRoot\sign-android.ps1" -Studio $Studio -Sdk $Sdk -Source 'aligned.apk' -Output 'signed.apk' -CreateIfMissing
+    & "$PSScriptRoot\sign-android.ps1" -Action Sign -Studio $Studio -Sdk $Sdk -Local:$Local -Source 'aligned.apk' -Output 'signed.apk'
     $signer = "$tools\lib\apksigner.jar"
     Invoke-AndroidTool $java @('-jar',$signer,'verify','--verbose','signed.apk')
     Invoke-AndroidTool "$tools\zipalign.exe" @('-c','-P','16','4','signed.apk')
     $info = Invoke-AndroidTool "$tools\aapt.exe" @('dump','badging','signed.apk')
     $info | Select-String '^(package:|sdkVersion:|targetSdkVersion:|launchable-activity:|native-code:|application:)'
     $permissions = @($info -match '^uses-permission')
-    if (-not ($info -match "^package: name='$app'") -or
-        -not ($info -match "^launchable-activity: name='$app.MainActivity'") -or
+    if (-not ($info -match "^package: name='$([Regex]::Escape($app))' versionCode='$versionCode' versionName='$([Regex]::Escape($versionName))'") -or
+        -not ($info -match "^launchable-activity: name='cn\.cuchelper\.cuc_helper\.MainActivity'") -or
         $permissions.Count -ne 1 -or
         $permissions[0] -notmatch "^uses-permission: name='android\.permission\.INTERNET'\s*$") {
         throw 'Unexpected app manifest'
@@ -202,6 +207,6 @@ try {
         New-Item -ItemType Directory -Path "$root\$Destination" -Force | Out-Null
         Copy-Item -LiteralPath "$out\signed.apk" -Destination "$root\$Destination\CUC-Page.apk"
         Write-Output "$root\$Destination\CUC-Page.apk"
-        & "$PSScriptRoot\package-arm64.ps1" -BuildDirectory $out -Destination $Destination -Sdk $Sdk -Studio $Studio
+        & "$PSScriptRoot\package-arm64.ps1" -BuildDirectory $out -Destination $Destination -Sdk $Sdk -Studio $Studio -Local:$Local
     }
 } finally { Pop-Location }

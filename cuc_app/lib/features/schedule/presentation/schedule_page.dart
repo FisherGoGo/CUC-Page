@@ -5,12 +5,16 @@ import 'package:cuc_page/features/exams/presentation/exam_list.dart';
 import 'package:cuc_page/features/schedule/application/schedule_controller.dart';
 import 'package:cuc_page/features/schedule/domain/account_week.dart';
 import 'package:cuc_page/features/schedule/domain/lesson_label.dart';
+import 'package:cuc_page/features/schedule/presentation/calendar_pager.dart';
+import 'package:cuc_page/features/schedule/presentation/free_period.dart';
 import 'package:cuc_page/features/schedule/presentation/lesson_block.dart';
 import 'package:cuc_page/features/schedule/presentation/lesson_detail.dart';
+import 'package:cuc_page/features/schedule/presentation/mobile_week.dart';
 import 'package:cuc_page/features/schedule/presentation/week_grid.dart';
 import 'package:cuc_page/features/schedule/presentation/week_picker.dart';
 import 'package:cuc_page/features/tasks/domain/assignment.dart';
 import 'package:cuc_page/features/tasks/presentation/task_row.dart';
+import 'package:cuc_page/features/today/application/day_agenda.dart';
 import 'package:cuc_page/shared/campus_data.dart';
 import 'package:cuc_page/shared/theme/visual.dart';
 import 'package:cuc_page/shared/widgets/content.dart';
@@ -24,12 +28,14 @@ class SchedulePage extends StatelessWidget {
     required this.sync,
     required this.controller,
     required this.onAccount,
+    required this.onRooms,
     required this.onCourse,
     required this.onTask,
   });
   final CampusData sync;
   final ScheduleController controller;
   final VoidCallback onAccount;
+  final RoomShortcut onRooms;
   final ValueChanged<String> onCourse;
   final ValueChanged<Assignment> onTask;
   int get day => controller.activeDay(sync);
@@ -95,6 +101,13 @@ class SchedulePage extends StatelessWidget {
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           controls,
+          if (context.pageWidth >= 365 &&
+              MediaQuery.textScalerOf(context).scale(13) < 16)
+            small(
+              '${compactDay(w.first)} – ${compactDay(w.first + 6)}',
+              context,
+              size: 13,
+            ),
           if (current != null) reset else small('缓存', context),
         ],
       );
@@ -117,9 +130,11 @@ class SchedulePage extends StatelessWidget {
         if (context.wide && context.pageWidth >= 1160)
           Tool(
             Icons.view_week_outlined,
-            controller.showWeekend ? '收起周末' : '显示周末',
-            controller.toggleWeekend,
-            color: controller.showWeekend ? context.c.primary : null,
+            context.preferences.showWeekend ? '按排课自动显示周末' : '总是显示周末',
+            () => context.preferences.setShowWeekend(
+              !context.preferences.showWeekend,
+            ),
+            color: context.preferences.showWeekend ? context.c.primary : null,
           ),
         if (current != null) reset,
       ],
@@ -131,6 +146,9 @@ class SchedulePage extends StatelessWidget {
     Widget missing(String part) =>
         EmptyPane(sync.busy ? '正在同步$part' : '$part尚未同步', onDetails: onAccount);
     final w = sync.weekAt(day) ?? sync.week;
+    final weekly =
+        !context.wide && controller.weekView(context.preferences.weekView);
+    final pin = !weekly && MediaQuery.sizeOf(context).height >= 540;
     return Padding(
       padding: EdgeInsets.symmetric(horizontal: context.inset),
       child: Column(
@@ -150,12 +168,42 @@ class SchedulePage extends StatelessWidget {
                       : ExamList(sync.exams!)
                 : w == null
                 ? missing('课表')
-                : WeekSwipe(
-                    sync: sync,
-                    controller: controller,
-                    child: context.wide
-                        ? _desktopWeek(context, w)
-                        : _dayList(context, w),
+                : context.wide
+                ? _desktopWeek(context, w)
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _weekBar(context, w),
+                      Expanded(
+                        child: CalendarPager(
+                          key: ValueKey(weekly),
+                          day: day,
+                          header: pin
+                              ? WeekStrip(
+                                  sync: sync,
+                                  week: w,
+                                  controller: controller,
+                                )
+                              : null,
+                          step: weekly ? 7 : 1,
+                          available: (d) => sync.weekAt(d) != null,
+                          onSelect: (d) => controller.selectDay(sync, d),
+                          page: (d) {
+                            final week = sync.weekAt(d) ?? w;
+                            return weekly
+                                ? MobileWeek(
+                                    sync: sync,
+                                    week: week,
+                                    day: d,
+                                    onDay: (d) => controller.openDay(sync, d),
+                                    onLesson: (l) => _openLesson(context, l),
+                                    onTask: onTask,
+                                  )
+                                : _dayList(context, week, d, pin);
+                          },
+                        ),
+                      ),
+                    ],
                   ),
           ),
         ],
@@ -163,89 +211,69 @@ class SchedulePage extends StatelessWidget {
     );
   }
 
-  Widget _dayList(BuildContext context, AccountWeek w) {
-    final lessons = w.items.where((l) => l.day == day).toList();
-    final tasks = sync.work
-        .where((t) => t.day == day && t.open(sync.now))
-        .toList();
+  Widget _dayList(BuildContext context, AccountWeek w, int day, bool pinned) {
+    final agenda = DayAgenda(sync, day, processed: false);
+    final tasks = agenda.due;
+    final events = agenda.events.where((e) => e is! DeadlineEvent);
     return ListView(
+      primary: false,
       padding: const EdgeInsets.only(bottom: 20),
       children: [
-        SizedBox(height: context.pageWidth < 400 ? 4 : 10),
-        _weekBar(context, w),
-        WeekStrip(sync: sync, week: w, controller: controller),
+        if (!pinned)
+          WeekStrip(sync: sync, week: w, day: day, controller: controller),
         SizedBox(height: context.pageWidth < 400 ? 5 : 12),
         const Divider(),
         const SizedBox(height: 10),
-        for (final r in (sync.exams?.scheduled ?? const <ExamEntry>[]).where(
-          (r) => r.day == day,
-        ))
-          examTile(context, r),
-        if (lessons.isEmpty) emptyNote(context, '当天没有排课'),
-        for (final (i, l) in lessons.indexed) ...[
-          if (i > 0 && l.start - lessons[i - 1].end >= 40)
-            Padding(
-              padding: EdgeInsets.only(
-                left: 68,
-                top: context.pageWidth < 400 ? 14 : 22,
-                bottom: context.pageWidth < 400 ? 14 : 22,
-              ),
-              child: Row(
-                children: [
-                  const Expanded(child: Divider()),
-                  gap,
-                  Flexible(
-                    flex: 8,
-                    child: Text(
-                      '空档  ${duration(l.start - lessons[i - 1].end)}',
-                      textAlign: TextAlign.center,
-                      style: style(14, color: context.muted),
+        if (events.isEmpty) emptyNote(context, '当天没有排课'),
+        for (final event in events)
+          if (event case ExamEvent(:final exam))
+            examTile(context, exam)
+          else if (event case final FreePeriod period)
+            FreePeriodRow(
+              agenda,
+              period,
+              inset: 68,
+              onRooms: day >= sync.today ? onRooms : null,
+            )
+          else if (event case ClassEvent(lesson: final l)) ...[
+            gap,
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(
+                  width: context.pageWidth >= 400 ? 72 : 64,
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            time(l.start),
+                            style: style(17, weight: bold),
+                          ),
+                        ),
+                        gap,
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: small(time(l.end), context, size: 14),
+                        ),
+                      ],
                     ),
                   ),
-                  gap,
-                  const Expanded(child: Divider()),
-                ],
-              ),
-            )
-          else
-            gap,
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              SizedBox(
-                width: context.pageWidth >= 400 ? 72 : 64,
-                child: Padding(
-                  padding: const EdgeInsets.only(top: 10),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Text(
-                          time(l.start),
-                          style: style(17, weight: bold),
-                        ),
-                      ),
-                      gap,
-                      FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: small(time(l.end), context, size: 14),
-                      ),
-                    ],
+                ),
+                Expanded(
+                  child: LessonBlock(
+                    sync: sync,
+                    lesson: l,
+                    onOpen: (lesson) => _openLesson(context, lesson),
+                    phone: true,
                   ),
                 ),
-              ),
-              Expanded(
-                child: LessonBlock(
-                  sync: sync,
-                  lesson: l,
-                  onOpen: (lesson) => _openLesson(context, lesson),
-                  phone: true,
-                ),
-              ),
-            ],
-          ),
-        ],
+              ],
+            ),
+          ],
         if (tasks.isNotEmpty) ...[
           SizedBox(height: context.pageWidth < 400 ? 15 : 26),
           const Divider(),
@@ -265,7 +293,7 @@ class SchedulePage extends StatelessWidget {
       return d != null && d >= w.first && d < w.first + 7;
     }).toList();
     final weekend =
-        controller.showWeekend ||
+        context.preferences.showWeekend ||
         day >= w.first + 5 ||
         w.items.any((l) => l.day >= w.first + 5) ||
         tests.any((r) => r.day! >= w.first + 5);

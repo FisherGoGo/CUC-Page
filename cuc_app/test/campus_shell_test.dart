@@ -165,7 +165,7 @@ void main() {
         ];
         final sync = CampusSync.preview(_instant, {CampusPart.timetable: raw});
         await _show(t, size, sync);
-        await _tap(t, '日程');
+        await _tap(t, '课表');
         expect(find.byType(LessonBlock), findsNWidgets(5));
         Rect card(String name) => t.getRect(
           find.ancestor(
@@ -200,7 +200,7 @@ void main() {
         await t.tap(find.byTooltip('账号与同步'));
         expect(clicked, 1);
         final mobile = size.width < 850;
-        await _tap(t, '日程');
+        await _tap(t, '课表');
         expect(find.text('第1周'), findsWidgets);
         await _tap(t, '图像构成');
         expect(find.text('课程详情'), findsOneWidget);
@@ -214,11 +214,11 @@ void main() {
         expect(find.textContaining('上午第三场'), findsWidgets);
         await _close(t);
         await _tap(t, '学业');
-        await _tap(t, '本学期课程');
+        await _tap(t, '我的课程');
         if (mobile) await _tap(t, '空间艺术');
         expect(find.text('考勤'), findsOneWidget);
         expect(find.text('示例数据'), findsNothing);
-        await _tap(t, '任务');
+        await _tap(t, '作业');
         expect(find.textContaining('06:30'), findsWidgets);
         expect(
           t.getTopLeft(find.text('已开放作业').first).dy,
@@ -233,6 +233,7 @@ void main() {
         expect(find.text('完成模型并记录思路'), findsOneWidget);
         if (mobile) await _close(t);
         await _tap(t, '学业');
+        await _tap(t, '学分进度');
         expect(find.text('艺术培养方案'), findsOneWidget);
         expect(find.text('只读文件'), findsNothing);
         await t.binding.handlePopRoute();
@@ -256,12 +257,12 @@ void main() {
     await _show(t, const Size(360, 750), sync);
     expect(find.text('部分登录已过期'), findsOneWidget);
     expect(find.text('今天的课表尚未同步'), findsOneWidget);
-    await _tap(t, '日程');
+    await _tap(t, '课表');
     await _tap(t, '考试');
     expect(find.text('待排信息暂不可用'), findsOneWidget);
     expect(find.text('暂无待排考试'), findsNothing);
-    for (final tab in ['任务', '学业', '课程']) {
-      await _tap(t, tab == '课程' ? '本学期课程' : tab);
+    for (final tab in ['作业', '课程', '学分进度']) {
+      await _tap(t, tab == '课程' ? '学业' : tab);
       expect(find.text('$tab尚未同步'), findsOneWidget);
       expect(find.text('查看同步状态'), findsOneWidget);
     }
@@ -282,7 +283,7 @@ void main() {
       await _show(t, const Size(370, 800), sync);
       expect(find.text('图像构成'), findsNothing);
       expect(find.textContaining('本周课表尚未更新'), findsOneWidget);
-      await _tap(t, '日程');
+      await _tap(t, '课表');
       expect(find.textContaining('缓存'), findsOneWidget);
       expect(find.text('图像构成'), findsOneWidget);
       if (overlap) expect(find.text('重叠课程'), findsOneWidget);

@@ -45,7 +45,7 @@ class WelcomePage extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 8),
-        Text('同步学期课表、考试、课程任务与学业进度。', style: style(15, color: context.muted)),
+        Text('同步课表、考试、作业与学分进度。', style: style(15, color: context.muted)),
         const SizedBox(height: 34),
         if (busy) ...[
           Text(sync.statusText, style: style(15, weight: semi)),

@@ -112,6 +112,7 @@ class LmsCourse {
 
 class LmsFile {
   final String id, name, section, activity;
+  final String? activityId;
   final int? size;
   final bool? downloadable;
   const LmsFile({
@@ -119,6 +120,7 @@ class LmsFile {
     required this.name,
     this.section = '',
     this.activity = '',
+    this.activityId,
     this.size,
     this.downloadable,
   });
@@ -129,6 +131,7 @@ class LmsFile {
       name: _label(row['name']),
       section: _str(row['section']),
       activity: _str(row['activity_title']),
+      activityId: row['activity_id'] == null ? null : _id(row['activity_id']),
       size: size != null && size >= 0 ? size : null,
       downloadable: _flag(row['allow_download']),
     );
@@ -140,6 +143,7 @@ class LmsWork {
   final DateTime? due;
   final bool? closed, byGroup;
   final bool restricted;
+  final bool filesUnavailable;
   final List<LmsFile> files;
   const LmsWork({
     required this.id,
@@ -149,6 +153,7 @@ class LmsWork {
     this.closed,
     this.byGroup,
     this.restricted = false,
+    this.filesUnavailable = false,
     this.files = const [],
   });
   factory LmsWork.fromJson(Map<String, dynamic> row) {
@@ -161,6 +166,8 @@ class LmsWork {
       closed: _flag(row['is_closed']),
       byGroup: _flag(row['submit_by_group']),
       restricted: restricted,
+      filesUnavailable:
+          !restricted && row.containsKey('uploads') && row['uploads'] == null,
       files: restricted
           ? const []
           : _rows(row['uploads'], LmsFile.fromJson) ?? const [],

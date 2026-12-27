@@ -1,6 +1,10 @@
+import 'package:cuc_page/core/format.dart';
+import 'package:cuc_page/core/format/course_title.dart';
+import 'package:cuc_page/core/time/calendar.dart';
 import 'package:cuc_page/features/courses/domain/course_book.dart';
+import 'package:cuc_page/features/courses/domain/course_match.dart';
 import 'package:cuc_page/features/courses/presentation/course_detail.dart';
-import 'package:cuc_page/features/courses/presentation/course_name.dart';
+import 'package:cuc_page/features/schedule/domain/account_week.dart';
 import 'package:cuc_page/shared/campus_data.dart';
 import 'package:cuc_page/shared/theme/visual.dart';
 import 'package:cuc_page/shared/widgets/content.dart';
@@ -14,18 +18,18 @@ class CoursesView extends StatelessWidget {
     required this.sync,
     required this.courseId,
     required this.onSelect,
-    required this.onSearch,
     required this.onTasks,
     required this.onAccount,
   });
   final CampusData sync;
   final String? courseId;
   final ValueChanged<String?> onSelect;
-  final VoidCallback onSearch, onAccount;
+  final VoidCallback onAccount;
   final ValueChanged<String> onTasks;
   @override
   Widget build(BuildContext context) {
     Widget detail(LmsCourse course) => CourseDetail(
+      key: ValueKey(course.id),
       sync: sync,
       course: course,
       onTasks: onTasks,
@@ -35,14 +39,78 @@ class CoursesView extends StatelessWidget {
       return EmptyPane(sync.busy ? '正在同步课程' : '课程尚未同步', onDetails: onAccount);
     }
     if (sync.catalog.isEmpty) return const EmptyPane('本学期暂无课程');
-    final active =
-        sync.catalog.where((c) => c.id == courseId).firstOrNull ??
-        (context.wide ? sync.catalog.first : null);
-    final title = sectionHeading(
-      '我的课程',
-      size: context.wide ? 27 : 19,
-      action: Tool(Icons.search, '查找课程', onSearch),
-    );
+    final chosen = sync.catalog.where((c) => c.id == courseId).firstOrNull;
+    if (!context.wide && chosen != null) return detail(chosen);
+    final next = <LmsCourse, AccountLesson>{};
+    final today = sync.today, minute = sync.minute, now = sync.now;
+    for (final lesson in sync.calendar.expand((week) => week.items)) {
+      if (lesson.day < today || lesson.day == today && lesson.end <= minute) {
+        continue;
+      }
+      final match = lesson.resolve(sync.book);
+      if (match != null) next.putIfAbsent(match, () => lesson);
+    }
+    // The calendar is chronological. Add the remaining courses in the
+    // original LMS order so unscheduled courses remain easy to find.
+    final ordered = [
+      ...next.keys,
+      ...sync.catalog.where((c) => !next.containsKey(c)),
+    ];
+    final active = chosen ?? (context.wide ? ordered.first : null);
+    final count = <String, int>{};
+    for (final task in sync.work) {
+      if (task.pending &&
+          task.open(now) &&
+          !task.expired(now) &&
+          !sync.handled.contains(task.key)) {
+        count.update(task.courseId, (n) => n + 1, ifAbsent: () => 1);
+      }
+    }
+    Widget summary(LmsCourse c) {
+      final lesson = next[c];
+      final pending = count[c.id] ?? 0;
+      final info = joined([
+        if (lesson != null)
+          lesson.day == today && lesson.start <= minute
+              ? '正在上课 · ${time(lesson.end)} 下课'
+              : '${dayLabel(lesson.day, today)} ${time(lesson.start)}',
+        if (lesson != null) lesson.room,
+        if (lesson == null && c.teacher.isNotEmpty) c.teacher,
+        if (c.resources?.isNotEmpty == true) '${c.resources!.length} 份资料',
+      ]);
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  splitTitle(c.name).$2,
+                  style: style(context.wide ? 19 : 17, weight: semi),
+                ),
+              ),
+              if (pending > 0) ...[
+                gap,
+                Text(
+                  '$pending 项待办',
+                  style: style(13, color: context.c.primary, weight: semi),
+                ),
+              ],
+            ],
+          ),
+          if (info.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(
+              info,
+              style: style(14, color: context.muted),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ],
+        ],
+      );
+    }
+
     final list = PaneList(
       padding: EdgeInsets.only(
         top: context.wide ? 10 : 12,
@@ -50,8 +118,7 @@ class CoursesView extends StatelessWidget {
         right: context.wide ? 14 : 0,
       ),
       children: [
-        if (!context.wide) ...[title, const SizedBox(height: 12)],
-        for (final c in sync.catalog) ...[
+        for (final c in ordered) ...[
           Tap(
             onTap: () => onSelect(c.id),
             radius: 10,
@@ -62,9 +129,7 @@ class CoursesView extends StatelessWidget {
             ),
             child: Row(
               children: [
-                Expanded(
-                  child: courseName(context, c.name, context.wide ? 23 : 17),
-                ),
+                Expanded(child: summary(c)),
                 Icon(
                   Icons.chevron_right_rounded,
                   color: c == active ? context.c.primary : context.muted,
@@ -76,21 +141,10 @@ class CoursesView extends StatelessWidget {
         ],
       ],
     );
-    if (!context.wide) return active == null ? list : detail(active);
+    if (!context.wide) return list;
     return Row(
       children: [
-        Expanded(
-          flex: 46,
-          child: Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(0, 18, 14, 14),
-                child: title,
-              ),
-              Expanded(child: list),
-            ],
-          ),
-        ),
+        Expanded(flex: 46, child: list),
         const SizedBox(width: 10),
         const VerticalDivider(width: 1),
         const SizedBox(width: 28),

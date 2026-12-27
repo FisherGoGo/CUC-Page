@@ -40,7 +40,7 @@ class CampusBar extends StatelessWidget {
             height: rail
                 ? 58
                 : context.pageWidth >= 400
-                ? 94
+                ? 76
                 : 70,
             child: rail
                 ? Row(

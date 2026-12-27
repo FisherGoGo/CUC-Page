@@ -4,24 +4,34 @@ import 'package:cuc_page/features/schedule/domain/lesson_label.dart';
 import 'package:cuc_page/shared/campus_data.dart';
 
 final class ScheduleController extends DaySelection {
-  ScheduleController({int? day, this._exams = false, AccountLesson? lesson})
-    : _lessonKey = lesson?.eventKey,
-      super(day: lesson?.day ?? day);
+  ScheduleController({
+    int? day,
+    this._exams = false,
+    AccountLesson? lesson,
+    this._weekView,
+  }) : _lessonKey = lesson?.eventKey,
+       super(day: lesson?.day ?? day);
 
   bool _exams;
-  bool _weekend = false, _hideLesson = false;
-  String? _lessonKey;
-
-  bool get exams => _exams;
-  bool get showWeekend => _weekend;
-  bool get pickedLesson => _lessonKey != null;
-  void setExams(bool value) {
-    _exams = value;
+  bool? _weekView;
+  bool weekView(bool preference) => _weekView ?? preference;
+  void setWeekView(bool value) {
+    _weekView = value;
     notifyListeners();
   }
 
-  void toggleWeekend() {
-    _weekend = !_weekend;
+  void openDay(CampusData data, int day) {
+    _weekView = false;
+    selectDay(data, day);
+  }
+
+  bool _hideLesson = false;
+  String? _lessonKey;
+
+  bool get exams => _exams;
+  bool get pickedLesson => _lessonKey != null;
+  void setExams(bool value) {
+    _exams = value;
     notifyListeners();
   }
 

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:cuc_page/app/account_gate.dart';
+import 'package:cuc_page/app/navigation/campus_bar.dart';
 import 'package:cuc_page/app/navigation/campus_shell.dart';
 import 'package:cuc_page/core/storage/app_preferences.dart';
 import 'package:cuc_page/shared/theme/visual.dart';
@@ -82,7 +83,17 @@ void main() {
     for (final (i, key) in keys.indexed) {
       Finder within(String label) =>
           find.descendant(of: find.byKey(key), matching: find.text(label));
-      await t.tap(within('任务').first);
+      await t.tap(
+        find
+            .descendant(
+              of: find.descendant(
+                of: find.byKey(key),
+                matching: find.byType(CampusBar),
+              ),
+              matching: within('作业'),
+            )
+            .first,
+      );
       await t.pumpAndSettle();
       final stamp = within('12/29 23:59');
       final title = within(longTaskTitle);
@@ -159,22 +170,38 @@ void main() {
         find.descendant(of: find.byKey(key), matching: f);
     Future<void> both(String label) async {
       for (final key in [desktop, mobile]) {
-        await t.tap(inApp(key, find.text(label)).first);
+        final target = label == '作业'
+            ? find.descendant(
+                of: find.byType(CampusBar),
+                matching: find.text(label),
+              )
+            : find.text(label);
+        await t.tap(inApp(key, target).first);
         await t.pumpAndSettle();
       }
     }
 
     await save('Today');
-    await both('日程');
+    await both('课表');
     await save('Schedule');
+    await t.tap(inApp(mobile, find.text('周课表')));
+    await save('Week');
     pc.setDark(true);
+    android.setDark(true);
+    await save('Week-Dark');
+    await t.tap(inApp(mobile, find.text('日课表')));
     await save('Schedule-Dark');
+    android.setDark(false);
     pc.setDark(false);
-    await both('任务');
+    await both('作业');
     await save('Tasks');
+    await t.tap(inApp(mobile, find.text('分镜脚本')));
+    await save('Attachments');
+    await t.tap(inApp(mobile, find.byTooltip('关闭')).last);
+    await t.pumpAndSettle();
     for (final key in [desktop, mobile]) {
       Finder within(Finder finder) => inApp(key, finder);
-      await t.tap(within(find.byTooltip('任务筛选')));
+      await t.tap(within(find.byTooltip('作业筛选')));
       await t.pumpAndSettle();
       await t.tap(within(find.text('测验')).last);
       await t.tap(within(find.text('应用筛选')));
@@ -185,7 +212,7 @@ void main() {
     for (final key in [desktop, mobile]) {
       await t.tap(inApp(key, find.byTooltip('搜索')).first);
       await t.pumpAndSettle();
-      await t.enterText(inApp(key, find.byType(TextField)), '操作系统');
+      await t.enterText(inApp(key, find.byType(TextField)), '计网');
       await t.pumpAndSettle();
     }
     await save('Search');
@@ -194,10 +221,44 @@ void main() {
       await t.pumpAndSettle();
     }
     await both('学业');
+    await save('MyCourses');
+    await both('公告');
+    await save('Notices');
+    await both('学分进度');
     await save('Progress');
-    await both('本学期课程');
+    await both('我的课程');
     await t.tap(inApp(mobile, find.text('计算机网络[04]')).first);
     await save('Courses');
+    await both('课程资料');
+    await save('Materials');
+    await both('路由算法演示.pptx');
+    await save('Material-Detail');
+    for (final key in [desktop, mobile]) {
+      for (int i = 0; i < 2; i++) {
+        await t.tap(inApp(key, find.byTooltip('关闭')).last);
+        await t.pumpAndSettle();
+      }
+    }
+    await both('学习进度');
+    await save('Learning');
+    for (final key in [desktop, mobile]) {
+      await t.tap(inApp(key, find.byTooltip('关闭')).last);
+      await t.pumpAndSettle();
+    }
+    await both('校园');
+    await save('Services');
+    await both('空闲教室');
+    await save('Rooms');
+    await t.tap(inApp(mobile, find.byTooltip('返回上一级')));
+    await t.pumpAndSettle();
+    await both('实验室开放预约');
+    await save('Labs');
+    await t.tap(inApp(mobile, find.byTooltip('返回上一级')));
+    await t.pumpAndSettle();
+    await both('校园卡');
+    await save('Card');
+    await both('查询近期流水');
+    await save('Transactions');
     pc.setDark(true);
     android.setDark(true);
     await both('今天');

@@ -7,7 +7,9 @@ export async function readSemester(reader) {
   const book = { schema: 'cuc-courses/1', courses: [] }
   for (let i = 0; i < selected.length; i += 12) {
     const batch = selected.slice(i, i + 12)
-    const result = await reader({ part: 'book', client: true, includeResources: false, courseIds: batch.map(c => c.id) })
+    // Both the homework list and the material index come from the same
+    // modules + activities requests. No file or preview URLs are needed.
+    const result = await reader({ part: 'book', client: true, includeResources: true, courseIds: batch.map(c => c.id) })
     if (result.schema !== book.schema || result.courses.length !== batch.length ||
         result.courses.some((c,j) => String(c.id) !== String(batch[j].id) || c.name !== batch[j].name ||
           String(c.semester?.id) !== String(current[0].id))) {

@@ -13,10 +13,15 @@ import 'package:cuc_page/core/time/calendar.dart';
 import 'package:cuc_page/features/academic/domain/audit_snapshot.dart';
 import 'package:cuc_page/features/academic/domain/group_courses.dart';
 import 'package:cuc_page/features/courses/domain/course_book.dart';
+import 'package:cuc_page/features/courses/domain/course_updates.dart';
 import 'package:cuc_page/features/exams/domain/exam_schedule.dart';
 import 'package:cuc_page/features/schedule/domain/account_week.dart';
+import 'package:cuc_page/features/services/domain/campus_card.dart';
+import 'package:cuc_page/features/services/domain/classrooms.dart';
+import 'package:cuc_page/features/services/domain/labs.dart';
 import 'package:cuc_page/features/tasks/domain/assignment.dart';
 import 'package:cuc_page/features/tasks/domain/pending_task.dart';
+import 'package:cuc_page/features/tasks/domain/verified_task.dart';
 import 'package:cuc_page/shared/campus_data.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -29,6 +34,9 @@ final class CampusSync extends ChangeNotifier
     implements CampusData, AccountSession {
   CampusSync({CampusBridge? bridge, DateTime Function()? clock})
     : _bridge = bridge ?? WebCampusBridge(),
+      _bulletinSamples = const {},
+      _progressSamples = const {},
+      _services = null,
       _clock = clock ?? DateTime.now,
       previewTime = null;
 
@@ -36,6 +44,9 @@ final class CampusSync extends ChangeNotifier
     DateTime instant,
     Map<CampusPart, Json> sample, {
     Set<String> handled = const {},
+    this._bulletinSamples = const {},
+    this._progressSamples = const {},
+    this._services,
     Map<CampusPart, SyncIssue> issues = const {},
   }) : _bridge = null,
        _clock = DateTime.now,
@@ -50,6 +61,9 @@ final class CampusSync extends ChangeNotifier
   }
 
   final CampusBridge? _bridge;
+  final Map<bool, Json> _bulletinSamples;
+  final Map<String, Json> _progressSamples;
+  final Json Function(Map<String, Object>)? _services;
   final DateTime Function() _clock;
   final DateTime? previewTime;
   final _data = CampusRepository();
@@ -95,6 +109,10 @@ final class CampusSync extends ChangeNotifier
   bool get busy => _status.busy;
   @override
   bool get canQueryGroups => _bridge != null;
+  @override
+  bool get canUseLms => _bridge != null && !_disposed && !clearing && hasData;
+  @override
+  bool get preview => previewTime != null;
   @override
   bool get restoring => _status.restoring;
   @override
@@ -164,41 +182,222 @@ final class CampusSync extends ChangeNotifier
     AuditNode node,
     int page,
   ) async {
-    final bridge = _bridge;
-    if (bridge == null ||
-        page < 1 ||
+    if (page < 1 ||
         !current.nodes.contains(node) ||
         node.code == null ||
-        busy ||
-        current != audit ||
-        _disposed) {
+        current != audit) {
+      throw SyncIssue.unavailable;
+    }
+    final data = await _query(
+      CampusSite.academic,
+      '正在查询组内课程',
+      (bridge) => bridge.group(current.plan, node.code!, page),
+    );
+    if (data['group'] != node.name) throw SyncIssue.plan;
+    if (data['pageNumber'] != null && data['pageNumber'] != page) {
+      throw SyncIssue.incomplete;
+    }
+    return GroupCourses.fromJson(data);
+  }
+
+  static final _id = RegExp(r'^[1-9]\d{0,19}$');
+
+  Future<T> _lookup<T>(ServiceQuery query, T Function(Json) parse) async {
+    if (_disposed || clearing || !hasData || clearFailed) {
       throw SyncIssue.unavailable;
     }
     final run = _run;
-    _status.phase = '正在查询组内课程';
+    final raw =
+        _services?.call(query.options) ??
+        await _query(
+          query.service,
+          '正在查询${query.service.label}',
+          (bridge) => bridge.lookup(query),
+        );
+    if (!_current(run)) throw SyncIssue.cancelled;
+    try {
+      return parse(raw);
+    } on FormatException {
+      throw SyncIssue.incomplete;
+    }
+  }
+
+  @override
+  Future<ClassroomDay> classrooms(int day) async {
+    if (day < today) throw SyncIssue.wrongDay;
+    return _lookup(
+      ServiceQuery.rooms(roomDate(day)),
+      (row) => ClassroomDay.parse(row, day),
+    );
+  }
+
+  @override
+  Future<LabDirectory> labs(String keyword, {LabDirectory? previous}) async {
+    if (keyword.length > 60 || previous?.more == false) throw SyncIssue.stale;
+    return _lookup(
+      ServiceQuery.labs(keyword.trim(), previous?.items.length ?? 0),
+      (row) => LabDirectory.parse(row, previous: previous),
+    );
+  }
+
+  @override
+  Future<CardBalance> balance() =>
+      _lookup(const ServiceQuery.balance(), CardBalance.parse);
+
+  @override
+  Future<CardTransactions> transactions({
+    CardPeriod period = CardPeriod.week,
+    bool complete = false,
+  }) => _lookup(
+    ServiceQuery.transactions(days: period.days, complete: complete),
+    (row) => CardTransactions.parse(row, period: period),
+  );
+
+  @override
+  Future<void> openService(SchoolService service, {Laboratory? lab}) async {
+    final bridge = _bridge;
+    if (bridge == null || _disposed || clearing || !hasData || clearFailed) {
+      throw SyncIssue.unavailable;
+    }
+    if (lab != null &&
+        (service != SchoolService.labs ||
+            !RegExp(r'^[0-9]{1,20}$').hasMatch(lab.id))) {
+      throw SyncIssue.permission;
+    }
+    await bridge.openService(service, labId: lab?.id);
+  }
+
+  @override
+  Future<BulletinPage> bulletins({
+    required bool platform,
+    required int page,
+  }) async {
+    if (page < 1 || page > 10000 || _disposed || clearing || !hasData) {
+      throw SyncIssue.unavailable;
+    }
+    final data =
+        _bulletinSamples[platform] ??
+        await _query(
+          CampusSite.lms,
+          platform ? '正在查询平台公告' : '正在查询课程公告',
+          (bridge) => bridge.bulletins(platform: platform, page: page),
+        );
+    try {
+      return BulletinPage.parse(data, platform: platform, page: page);
+    } on FormatException {
+      throw SyncIssue.incomplete;
+    }
+  }
+
+  @override
+  Future<LearningProgress> learning(LmsCourse course) async {
+    if (!catalog.contains(course) ||
+        !_id.hasMatch(course.id) ||
+        _disposed ||
+        clearing) {
+      throw SyncIssue.unavailable;
+    }
+    final data =
+        _progressSamples[course.id] ??
+        await _query(
+          CampusSite.lms,
+          '正在查询学习进度',
+          (bridge) => bridge.learning(course.id),
+        );
+    if (!catalog.contains(course)) throw SyncIssue.cancelled;
+    try {
+      return LearningProgress.parse(data, course.id);
+    } on FormatException {
+      throw SyncIssue.incomplete;
+    }
+  }
+
+  @override
+  Future<VerifiedTask> checkTask(Assignment task) async {
+    final id = task.activityId;
+    if (!canUseLms ||
+        !work.contains(task) ||
+        !task.pending ||
+        task.locked ||
+        id == null ||
+        !_id.hasMatch(id) ||
+        !_id.hasMatch(task.courseId)) {
+      throw SyncIssue.unavailable;
+    }
+    final data = await _query(
+      CampusSite.lms,
+      '正在核对畅课任务',
+      (bridge) => bridge.taskDetail(task.courseId, id, quiz: task.quiz),
+    );
+    if (!work.contains(task)) throw SyncIssue.cancelled;
+    try {
+      return VerifiedTask.read(task, data);
+    } on FormatException {
+      throw SyncIssue.incomplete;
+    }
+  }
+
+  @override
+  Future<void> openActivity(String courseId, String activityId) async {
+    final bridge = _bridge;
+    if (!canUseLms ||
+        bridge == null ||
+        !_id.hasMatch(courseId) ||
+        !_id.hasMatch(activityId)) {
+      throw SyncIssue.unavailable;
+    }
+    final resource = catalog.any(
+      (c) =>
+          c.id == courseId &&
+          c.resources?.any((f) => f.activityId == activityId) == true,
+    );
+    final homework = work.any(
+      (item) =>
+          item.courseId == courseId &&
+          item.activityId == activityId &&
+          !item.locked &&
+          !item.quiz,
+    );
+    if (!resource && !homework) throw SyncIssue.permission;
+    await bridge.openActivity(courseId, activityId);
+  }
+
+  /// All interactive lookups share the sync WebView, site cooldown and
+  /// sign-out boundary. No result or login page survives a cancelled run.
+  Future<Json> _query(
+    CampusOrigin site,
+    String label,
+    Future<Json> Function(CampusBridge bridge) read,
+  ) async {
+    final bridge = _bridge;
+    if (bridge == null || busy || _disposed || clearFailed) {
+      throw SyncIssue.unavailable;
+    }
+    if (_policy.paused(site, _clock())) throw SyncIssue.rateLimited;
+    final run = _run;
+    _status.phase = label;
     _emit();
     try {
       if (!_current(run)) throw SyncIssue.cancelled;
-      await bridge.connect(CampusSite.academic, LoginMode.silent);
+      if (site is CampusSite) await bridge.connect(site, LoginMode.silent);
       if (!_current(run)) throw SyncIssue.cancelled;
-      final data = await bridge.group(current.plan, node.code!, page);
+      final data = await read(bridge);
       if (!_current(run)) throw SyncIssue.cancelled;
-      if (data['group'] != node.name) throw SyncIssue.plan;
-      if (data['pageNumber'] != null && data['pageNumber'] != page) {
-        throw SyncIssue.incomplete;
-      }
-      return GroupCourses.fromJson(data);
+      return data;
     } on SyncIssue catch (issue) {
       if (_current(run) && issue == SyncIssue.rateLimited) {
-        _policy.limit(CampusSite.academic, _clock());
+        _policy.limit(site, _clock());
       }
       rethrow;
     } finally {
       if (_current(run)) {
-        await bridge.hide();
-        if (_current(run)) {
-          _status.phase = null;
-          _emit();
+        try {
+          await bridge.hide();
+        } finally {
+          if (_current(run)) {
+            _status.phase = null;
+            _emit();
+          }
         }
       }
     }

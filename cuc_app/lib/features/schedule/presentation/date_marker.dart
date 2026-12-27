@@ -14,7 +14,9 @@ class DateMarker extends StatelessWidget {
   final int day, selected, today;
   final double diameter, fontSize;
   @override
-  Widget build(BuildContext context) => Container(
+  Widget build(BuildContext context) => AnimatedContainer(
+    duration: context.still ? Duration.zero : const Duration(milliseconds: 155),
+    curve: Curves.easeOutCubic,
     width: diameter,
     height: diameter,
     alignment: Alignment.center,

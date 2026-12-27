@@ -1,6 +1,8 @@
 package cn.cuchelper.cuc_helper
 
 import android.app.Activity
+import android.content.Intent
+import android.net.Uri
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
@@ -41,6 +43,28 @@ internal class CampusChannel(private val activity: Activity, messenger: BinaryMe
         try {
             when (call.method) {
                 "state" -> result.success(browser.state())
+                "openService" -> {
+                    val id = requireNotNull(call.argument<String>("service"))
+                    val entry = requireNotNull(CampusEndpoint.services[id])
+                    val lab = call.argument<String>("labId")
+                    val target = if (lab == null) entry else {
+                        require(id == "labs" && Regex("[0-9]{1,20}").matches(lab))
+                        "https://lemdsys.cuc.edu.cn/App/model/LabOpen/Lab_detail.html?SYSBH=$lab&opentype=1"
+                    }
+                    activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(target)).addCategory(Intent.CATEGORY_BROWSABLE))
+                    result.success(null)
+                }
+                "openActivity" -> {
+                    // Fixed LMS origin and route. The system browser does not
+                    // receive any WebView cookies or signed attachment URLs.
+                    val number = Regex("[1-9][0-9]{0,19}")
+                    val course = requireNotNull(call.argument<String>("courseId"))
+                    val item = requireNotNull(call.argument<String>("activityId"))
+                    require(number.matches(course) && number.matches(item))
+                    val url = Uri.parse("${CampusEndpoint.LMS.origin}/course/$course/learning-activity#/$item")
+                    activity.startActivity(Intent(Intent.ACTION_VIEW, url).addCategory(Intent.CATEGORY_BROWSABLE))
+                    result.success(null)
+                }
                 "navigate" -> {
                     if (restoring) {
                         result.error("busy", null, null)

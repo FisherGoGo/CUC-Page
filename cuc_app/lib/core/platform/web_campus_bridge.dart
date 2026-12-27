@@ -136,7 +136,7 @@ class WebCampusBridge implements CampusBridge {
 
   // Both native platforms evaluate synchronous expressions. Use a short-lived
   // mailbox in the same document, never a JS-to-native message handler.
-  Future<Object?> _eval(int epoch, CampusSite site, String expr) async {
+  Future<Object?> _eval(int epoch, CampusOrigin site, String expr) async {
     final raw = await _call<String>(epoch, 'eval', {
       'origin': site.origin,
       'script': '(location.origin===${jsonEncode(site.origin)}?($expr):null)',
@@ -206,10 +206,123 @@ class WebCampusBridge implements CampusBridge {
   Future<Json> group(String plan, String id, int page) =>
       _execute(CampusPart.audit, ReaderRequest.group(plan, id, page));
 
-  Future<Json> _execute(CampusPart part, String call) async {
+  @override
+  Future<Json> bulletins({required bool platform, required int page}) =>
+      _execute(
+        CampusPart.tasks,
+        ReaderRequest.bulletins(platform: platform, page: page),
+      );
+
+  @override
+  Future<Json> learning(String courseId) =>
+      _execute(CampusPart.tasks, ReaderRequest.learning(courseId));
+
+  @override
+  Future<Json> taskDetail(String courseId, String id, {required bool quiz}) =>
+      _execute(
+        CampusPart.tasks,
+        ReaderRequest.taskDetail(courseId, id, quiz: quiz),
+      );
+
+  @override
+  Future<void> openActivity(String courseId, String activityId) => _call<void>(
+    _epoch,
+    'openActivity',
+    {'courseId': courseId, 'activityId': activityId},
+  );
+
+  @override
+  Future<void> openService(SchoolService service, {String? labId}) =>
+      _call<void>(_epoch, 'openService', {
+        'service': service.name,
+        'labId': ?labId,
+      });
+
+  // Follow the public portal link each time. The school handles all CAS
+  // redirects. Never run a reader on a login page or store a service ticket.
+  Future<void> _visitService(
+    int epoch,
+    SchoolService service,
+    String url,
+  ) async {
+    await _navigate(epoch, url, false);
+    final elapsed = Stopwatch()..start();
+    var attempt = 0;
+    while (elapsed.elapsed < const Duration(seconds: 25)) {
+      final state = await _call<Map>(epoch, 'state');
+      if (state?['cancelled'] == true) throw SyncIssue.cancelled;
+      if (state?['failed'] == true) throw SyncIssue.network;
+      if (state?['ready'] == true) {
+        if (state?['origin'] == service.origin) return;
+        if (state?['origin'] == _login &&
+            elapsed.elapsed > const Duration(seconds: 4)) {
+          throw SyncIssue.login;
+        }
+      }
+      await Future<void>.delayed(_wait(attempt++));
+    }
+    throw SyncIssue.timeout;
+  }
+
+  @override
+  Future<Json> lookup(ServiceQuery query) async {
+    final epoch = _epoch;
+    final service = query.service;
+    final options = query.options;
+    if (service.linkOnly) throw SyncIssue.permission;
+    final next = service == SchoolService.labs && options['previous'] != 0;
+    if (next) {
+      final state = await _call<Map>(epoch, 'state');
+      if (state?['ready'] != true || state?['origin'] != service.origin) {
+        throw SyncIssue.stale;
+      }
+    } else {
+      await _visitService(epoch, service, service.portalUrl);
+      final path = switch (options['part']) {
+        'labs' => '/App/model/LabOpen/lablist.html',
+        'transactions' => '/servicehall/ykt/query?code=5',
+        _ => null,
+      };
+      if (path != null) {
+        await _visitService(epoch, service, service.origin + path);
+      }
+    }
+    if (epoch != _epoch) throw SyncIssue.cancelled;
+    try {
+      return await _runReader(
+        service,
+        ReaderRequest.service(options),
+        service == SchoolService.rooms || options['complete'] == true
+            ? const Duration(seconds: 90)
+            : const Duration(seconds: 35),
+      );
+    } finally {
+      // Remove the rendered card page from the private WebView before its
+      // next interactive use. No changes are made to the campus account.
+      if (service == SchoolService.card && epoch == _epoch) {
+        try {
+          await _eval(
+            epoch,
+            service,
+            '(()=>{document.body?.replaceChildren();return true})()',
+          );
+        } on SyncIssue {
+          // A redirect or sign-out already replaced the document.
+        }
+      }
+    }
+  }
+
+  Future<Json> _execute(CampusPart part, String call) =>
+      _runReader(part.site, call, ReaderRequest.forPart(part).timeout);
+
+  Future<Json> _runReader(
+    CampusOrigin site,
+    String call,
+    Duration timeout,
+  ) async {
     final epoch = _epoch;
     final key = jsonEncode('__cuc_${Random.secure().nextInt(1 << 31)}_$epoch');
-    final timeout = ReaderRequest.forPart(part).timeout;
     final start =
         '''
       (() => {
@@ -232,17 +345,17 @@ class WebCampusBridge implements CampusBridge {
         return job.error===undefined ? {value:job.value} : {error:job.error.slice(0,40)};
       })()
     ''';
-    if (await _eval(epoch, part.site, start) != true) {
+    if (await _eval(epoch, site, start) != true) {
       throw SyncIssue.incomplete;
     }
     final elapsed = Stopwatch()..start();
     var attempt = 0;
     while (elapsed.elapsed < timeout) {
       await Future<void>.delayed(_wait(attempt++));
-      final result = await _eval(epoch, part.site, poll);
+      final result = await _eval(epoch, site, poll);
       if (result != false) return readerResult(result);
     }
-    await _eval(epoch, part.site, 'delete window[$key]');
+    await _eval(epoch, site, 'delete window[$key]');
     throw SyncIssue.timeout;
   }
 }

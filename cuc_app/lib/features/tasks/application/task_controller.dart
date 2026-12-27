@@ -1,8 +1,10 @@
+import 'package:cuc_page/core/storage/app_preferences.dart';
 import 'package:cuc_page/core/time/calendar.dart';
 import 'package:cuc_page/features/tasks/domain/assignment.dart';
 import 'package:flutter/foundation.dart';
 
 enum TaskStatus {
+  pending('待办'),
   open('未关闭'),
   closed('已关闭'),
   all('全部');
@@ -55,20 +57,52 @@ class TaskFilter {
 /// Server status, local completion and course are independent dimensions.
 /// Closing the detail pane does not change any filters.
 final class TaskController extends ChangeNotifier {
-  TaskController({this._courseId, Assignment? task, required DateTime now})
-    : _selectedKey = task?.key,
-      _status = task != null && !task.open(now)
-          ? TaskStatus.closed
-          : TaskStatus.open;
+  TaskController({
+    this._courseId,
+    this._dueDay,
+    Assignment? task,
+    required DateTime now,
+    AppPreferences? preferences,
+  }) : _selectedKey = task?.key,
+       _preferences = _courseId == null && task == null && _dueDay == null
+           ? preferences
+           : null,
+       _status = _dueDay != null
+           ? TaskStatus.all
+           : task != null && !task.open(now)
+           ? TaskStatus.closed
+           : TaskStatus.open {
+    final saved = _preferences?.tasks;
+    if (saved == null) return;
+    _status = TaskStatus.values.asNameMap()[saved.status] ?? TaskStatus.pending;
+    _filter = TaskFilter(
+      type: TaskType.values.asNameMap()[saved.type] ?? TaskType.all,
+      completion:
+          Completion.values.asNameMap()[saved.completion] ?? Completion.all,
+      reverseDue: saved.reverseDue,
+    );
+  }
 
+  final AppPreferences? _preferences;
+  bool get remembersFilters => _preferences != null;
+  void _saveView() => _preferences?.setTasks(
+    TaskListSettings(
+      status: _status.name,
+      type: _filter.type.name,
+      completion: _filter.completion.name,
+      reverseDue: _filter.reverseDue,
+    ),
+  );
   TaskStatus _status;
   TaskFilter _filter = const TaskFilter();
   String? _courseId, _selectedKey;
+  int? _dueDay;
+  int? get dueDay => _dueDay;
   bool _hidden = false;
   TaskStatus get status => _status;
   TaskFilter get filter => _filter;
   String? get courseId => _courseId;
-  bool get filtered => _courseId != null || _filter.active;
+  bool get filtered => _courseId != null || _dueDay != null || _filter.active;
   bool get pickedTask => _selectedKey != null;
 
   void setCourse(String? id) {
@@ -78,17 +112,21 @@ final class TaskController extends ChangeNotifier {
 
   void setStatus(TaskStatus status) {
     _status = status;
+    _saveView();
     _refresh();
   }
 
   void apply(TaskFilter filter) {
     _filter = filter;
+    _saveView();
     _refresh();
   }
 
   void clearFilters() {
     _courseId = null;
+    _dueDay = null;
     _filter = const TaskFilter();
+    _saveView();
     _refresh();
   }
 
@@ -125,9 +163,14 @@ final class TaskController extends ChangeNotifier {
     final rows = work
         .where(
           (w) =>
-              (_status == TaskStatus.all ||
-                  w.open(now) == (_status == TaskStatus.open)) &&
+              (switch (_status) {
+                TaskStatus.pending => w.pending,
+                TaskStatus.open => w.open(now),
+                TaskStatus.closed => !w.open(now),
+                TaskStatus.all => true,
+              }) &&
               (_courseId == null || w.courseId == _courseId) &&
+              (_dueDay == null || w.day == _dueDay) &&
               _filter.accepts(w, handled),
         )
         .toList();
