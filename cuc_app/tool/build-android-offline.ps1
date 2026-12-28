@@ -35,10 +35,9 @@ $gradle = Get-Content -Raw -LiteralPath "$root\android\app\build.gradle.kts"
 if ($gradle -notmatch '(?m)^\s*applicationId\s*=\s*"([a-z0-9._]+)"') { throw 'Missing applicationId' }
 $app = $Matches[1]
 if ($Local) { $app += '.local' }
-$out = "$root\build\offline-android\$([guid]::NewGuid().ToString('N'))"
-foreach ($dir in 'classes','assets','libs','lib','java','res','dex') {
-    New-Item -ItemType Directory -Force -Path "$out\$dir" | Out-Null
-}
+$build = "$root\build\offline-android"
+# Flutter includes --output and the entry point in its incremental cache key.
+$out = "$build\work"
 
 function Invoke-AndroidTool([string]$Binary, [string[]]$Arguments) {
     & $Binary @Arguments
@@ -59,34 +58,9 @@ function Copy-ZipEntry([string]$archive, [string]$entry, [string]$target) {
     finally { $zip.Dispose() }
 }
 
-$target = 'lib/main.dart'
-if ($SmokeTest) {
-    $target = [IO.Path]::GetRelativePath($root, "$out\smoke.dart")
-    Set-Content -LiteralPath "$out\smoke.dart" -Encoding utf8 -Value @'
-import 'package:flutter/material.dart';
-void main() => runApp(const MaterialApp(home: Center(child: Text('Native Flutter'))));
-'@
-}
 $pubspec = Get-Content -LiteralPath "$root\pubspec.yaml" -Raw
 if ($pubspec -notmatch '(?m)^version:\s*([\d.]+)\+(\d+)') { throw 'Expected a version and build number in pubspec.yaml' }
 $versionName, $versionCode = $Matches[1], $Matches[2]
-Push-Location -LiteralPath $root
-try {
-    $rules = @($abis.Keys | ForEach-Object { "android_aot_bundle_release_$_" })
-    Invoke-AndroidTool "$Flutter\bin\flutter.bat" (@(
-        '--no-version-check','--suppress-analytics','assemble',
-        "--output=$([IO.Path]::GetRelativePath($root, "$out\aot"))", "-dTargetFile=$target",
-        '-dTargetPlatform=android', '-dBuildMode=release', '-dMinSdkVersion=24',
-        "-dAndroidArchs=$($abis.Keys -join ' ')", '-dTreeShakeIcons=false'
-    ) + $rules)
-} finally { Pop-Location }
-Copy-Item -LiteralPath "$out\aot\flutter_assets" -Destination "$out\assets" -Recurse
-foreach ($abi in $abis.Values) {
-    New-Item -ItemType Directory -Path "$out\lib\$abi" | Out-Null
-    $runtime = Get-CachedArtifact "io.flutter:$($abi.Replace('-','_'))_release:1.0.0-$engine"
-    Copy-ZipEntry $runtime "lib/$abi/libflutter.so" "$out\lib\$abi\libflutter.so"
-    Copy-Item -LiteralPath "$out\aot\$abi\app.so" -Destination "$out\lib\$abi\libapp.so"
-}
 
 # Pin the native dependencies for Flutter's stock Android embedding.
 $deps = @(
@@ -107,8 +81,51 @@ $deps = @(
 foreach ($module in 'common','common-java8','runtime','process','livedata','livedata-core','viewmodel','viewmodel-savedstate') {
     $deps += "androidx.lifecycle:lifecycle-${module}:2.7.0"
 }
-Push-Location -LiteralPath $out
+
+function Assert-BuildPath {
+    foreach ($path in "$root\build", $build, $out) {
+        if ((Test-Path -LiteralPath $path) -and
+            ((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "Refusing to use a linked build directory: $path"
+        }
+    }
+}
+
+Assert-BuildPath
+if (([IO.Path]::GetFullPath("$root\$Destination") + '\').StartsWith("$out\", [StringComparison]::OrdinalIgnoreCase)) {
+    throw "Choose a destination outside the temporary directory: $out"
+}
+# Never take over an existing directory, including another running build.
+New-Item -ItemType Directory -Path $out | Out-Null
+Push-Location -LiteralPath $root
 try {
+    foreach ($dir in 'classes','assets','libs','lib','java','res','dex') {
+        New-Item -ItemType Directory -Path "$out\$dir" | Out-Null
+    }
+    $target = 'lib/main.dart'
+    if ($SmokeTest) {
+        $target = [IO.Path]::GetRelativePath($root, "$out\smoke.dart")
+        Set-Content -LiteralPath "$out\smoke.dart" -Encoding utf8 -Value @'
+import 'package:flutter/material.dart';
+void main() => runApp(const MaterialApp(home: Center(child: Text('Native Flutter'))));
+'@
+    }
+    $rules = @($abis.Keys | ForEach-Object { "android_aot_bundle_release_$_" })
+    Invoke-AndroidTool "$Flutter\bin\flutter.bat" (@(
+        '--no-version-check','--suppress-analytics','assemble',
+        "--output=$([IO.Path]::GetRelativePath($root, "$out\aot"))", "-dTargetFile=$target",
+        '-dTargetPlatform=android', '-dBuildMode=release', '-dMinSdkVersion=24',
+        "-dAndroidArchs=$($abis.Keys -join ' ')", '-dTreeShakeIcons=false'
+    ) + $rules)
+    Copy-Item -LiteralPath "$out\aot\flutter_assets" -Destination "$out\assets" -Recurse
+    foreach ($abi in $abis.Values) {
+        New-Item -ItemType Directory -Path "$out\lib\$abi" | Out-Null
+        $runtime = Get-CachedArtifact "io.flutter:$($abi.Replace('-','_'))_release:1.0.0-$engine"
+        Copy-ZipEntry $runtime "lib/$abi/libflutter.so" "$out\lib\$abi\libflutter.so"
+        Copy-Item -LiteralPath "$out\aot\$abi\app.so" -Destination "$out\lib\$abi\libapp.so"
+    }
+
+    Set-Location -LiteralPath $out
     Copy-Item -LiteralPath "$kotlin\kotlin-stdlib.jar" -Destination 'libs'
     # WebKit 1.12.1 has no runtime resources. Keep the offline path independent of Gradle.
     Copy-ZipEntry $webkit 'classes.jar' "$out\libs\androidx.webkit-webkit.jar"
@@ -202,11 +219,21 @@ try {
         }
     } finally { $signed.Dispose() }
     if ($SmokeTest) {
-        Write-Output "Test build only: $out\signed.apk"
+        Copy-Item -LiteralPath "$out\signed.apk" -Destination "$build\smoke.apk"
+        Write-Output "Test build only: $build\smoke.apk"
     } else {
         New-Item -ItemType Directory -Path "$root\$Destination" -Force | Out-Null
         Copy-Item -LiteralPath "$out\signed.apk" -Destination "$root\$Destination\CUC-Page.apk"
         Write-Output "$root\$Destination\CUC-Page.apk"
         & "$PSScriptRoot\package-arm64.ps1" -BuildDirectory $out -Destination $Destination -Sdk $Sdk -Studio $Studio -Local:$Local
     }
-} finally { Pop-Location }
+    # Session tests need the JARs after packaging, not the temporary APKs.
+    New-Item -ItemType Directory -Path "$build\libs" -Force | Out-Null
+    Get-ChildItem -LiteralPath "$out\libs" -File -Filter '*.jar' | Copy-Item -Destination "$build\libs"
+} finally {
+    Pop-Location
+    Assert-BuildPath
+    if ((Resolve-Path -LiteralPath $out).Path -eq "$root\build\offline-android\work") {
+        Remove-Item -LiteralPath $out -Recurse -Force
+    }
+}

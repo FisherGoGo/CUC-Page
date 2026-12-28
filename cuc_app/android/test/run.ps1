@@ -35,7 +35,11 @@ if ((Get-FileHash -LiteralPath $webkit).Hash -ne
     '18A0A51AD129E0C8563F031D46C8A7E61169F56AE84E562A0D75686941262111') {
     throw 'WebKit checksum mismatch'
 }
+if (-not $Libraries -and (Test-Path -LiteralPath "$root\build\offline-android\libs" -PathType Container)) {
+    $Libraries = "$root\build\offline-android\libs"
+}
 if (-not $Libraries) {
+    # Older builds kept their dependencies next to signed.apk.
     $build = Get-ChildItem -LiteralPath "$root\build\offline-android" -Directory |
         Where-Object { Test-Path -LiteralPath "$($_.FullName)\signed.apk" } |
         Sort-Object LastWriteTime -Descending | Select-Object -First 1

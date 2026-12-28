@@ -42,6 +42,7 @@ pwsh -NoProfile -File tool/release_checksums.ps1 -Destination build/packages
 
 - Windows 打包脚本会解压并逐文件核验 ZIP。Setup 由同一 ZIP 生成，默认装到 `%LOCALAPPDATA%\Programs\CUC-Page`。卸载清单来自此压缩包，只删除列出的文件和空目录。[WebView2 SDK](windows/third_party/README.md) · [安装脚本](windows/installer/setup.nsi)
 - Android 离线打包需要 Android SDK 36、Build Tools 36.0.0、Android Studio 的 JBR 与 Kotlin、本机 Gradle 缓存和[项目内 AndroidX WebKit](android/app/libs/README.md)。按需要传入 `-Sdk`、`-Studio`、`-Cache`。脚本签名、校验并输出通用和 ARM64 两种 APK。
+- 同一工作目录一次运行一个 Android 构建。打包结束后自动清理 `build/offline-android/work/`，会话测试复用 `build/offline-android/libs/`，`-SmokeTest` 只保留最新的 `build/offline-android/smoke.apk`。若进程被强制终止，确认没有构建在运行后再清理残留的 `work/`。
 - 如需验证桌面包可执行 `.\build\packages\Windows\CUC-Page.exe --demo`。不要在同一构建目录同时运行 Windows 会话测试、截图和正式打包脚本。
 
 ## Android 签名与备份
